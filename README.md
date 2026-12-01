@@ -13,6 +13,9 @@
   <img src="https://img.shields.io/badge/version-1.9.2-blue" alt="Version">
   <img src="https://img.shields.io/badge/type-mod-6f42c1" alt="Claude Code mod">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License: MIT">
+  <a href="https://www.claudemod.com/mods/gitgraph">
+    <img src="https://img.shields.io/badge/Listed%20on-ClaudeMod-10b981" alt="Listed on ClaudeMod">
+  </a>
 </p>
 
 <p align="center">
