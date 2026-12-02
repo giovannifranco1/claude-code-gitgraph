@@ -4,6 +4,14 @@ Mudanças do Git Graph (`gitgraph`) por versão, no formato [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Adicionado
+
+- **Checkout & pull** no menu da branch, como no Git Graph do VS Code: numa branch local atrás do upstream (só atrás, sem commits próprios), o menu oferece fazer checkout e trazer os commits com `git pull --ff-only`. Na branch remota (`origin/feat`) cuja local existe e está atrás, o mesmo item faz o checkout da local e o `pull --ff-only origin feat`.
+
+### Corrigido
+
+- Checkout de uma branch remota cuja local já existe (pelo menu ou com duplo clique): rodava `git switch --track` e falhava com "a branch named … already exists". Agora faz checkout da branch local existente (**Checkout existing branch**).
+
 ## [1.9.2] - 2026-11-26
 
 ### Corrigido
