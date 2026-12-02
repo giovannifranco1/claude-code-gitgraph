@@ -66,8 +66,8 @@ Then open the pane with:
 - **Compare two points:** **Compare with HEAD** or **Mark for compare** in a commit's actions (its row then ends its description with a blue git compare icon, `①` without a Nerd Font, and **Compare with abc1234** shows in another's; **Unmark for compare** takes it off), or **Compare with current branch** in a branch's menu. The comparison says how far apart they are (`feat: 3 ahead, 1 behind main`) and lists the files that differ; click one for its diff between the two
 - **Stashes in the graph:** each stash is a row with a `◇` off the commit it was made on, its name (`stash@{0}`) in a badge. Click it for its files (new ones too) and **Apply stash**, **Pop stash** or **Drop stash…** (pressed twice)
 - **Click a badge** for its ref's menu, a list in groups (a right click works too; where clicks do not reach the pane, open a commit and use its **Branch actions** buttons):
-  - **Local branch:** checkout, push branch, merge into the current branch, rebase the current branch on it, rename, copy name, delete branch (with an optional `force` and, when a remote has it, **also on origin** to delete it there too, both off by default)
-  - **Remote branch:** checkout as a new tracking branch, fetch, merge, copy name, delete on the remote
+  - **Local branch:** checkout, checkout & pull (when it is behind its upstream), push branch, merge into the current branch, rebase the current branch on it, rename, copy name, delete branch (with an optional `force` and, when a remote has it, **also on origin** to delete it there too, both off by default)
+  - **Remote branch:** checkout as a new tracking branch (or the existing local one, with checkout & pull when it is behind), fetch, merge, copy name, delete on the remote
   - **Tag:** push, copy name, delete
   - **Double-click** a badge to check it out
 - **Dialogs:** in the docked terminal pane, menus, a commit's actions, push, delete, rename and every Git Flow action open in a dialog floating over the graph; the dialog's button runs at once, `cancel` or `close` runs nothing

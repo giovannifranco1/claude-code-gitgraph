@@ -475,8 +475,8 @@ async function refreshAll($: EngineInterface): Promise<void> {
   }
 }
 
-async function checkoutRef($: EngineInterface, badge: Badge): Promise<void> {
-  const args = checkoutArgs(badge)
+async function checkoutRef($: EngineInterface, badge: Badge, graph: Graph): Promise<void> {
+  const args = checkoutArgs(badge, graph.remotes, graph.locals ?? [])
   if (args) await runAction($, args, `Checked out ${badge.label}`)
   else $.ui.toast(badge.kind === 'head' ? `Already on ${badge.label}` : `Nothing to check out for ${badge.label}`)
 }
@@ -1677,7 +1677,7 @@ function menuItemForm($: EngineInterface, ctx: Ctx, badge: Badge, item: MenuItem
 // form right under it.
 function menuBody($: EngineInterface, ctx: Ctx, badge: Badge): RenderChildren[] {
   if (ctx.view.running) return [renderRunning(ctx)]
-  const items = menuFor(badge, ctx.graph.remotes, ctx.flow?.config ?? null)
+  const items = menuFor(badge, ctx.graph.remotes, ctx.flow?.config ?? null, ctx.graph)
   return entryList(
     ctx,
     'menu',
@@ -1702,7 +1702,7 @@ function renderMenu($: EngineInterface, ctx: Ctx, { cells }: GraphRow, badge: Ba
 function menuFormDialog($: EngineInterface, ctx: Ctx, badge: Badge): Omit<Dialog, 'color'> | null {
   const { els: { Button }, view, graph, Input } = ctx
   if (view.running) return null
-  const items = menuFor(badge, graph.remotes, ctx.flow?.config ?? null)
+  const items = menuFor(badge, graph.remotes, ctx.flow?.config ?? null, graph)
   const push = items.find(i => i.pushArgs)
   if (view.push && push) {
     const { remotes, actions } = pushParts($, ctx, badge, push)
@@ -3025,7 +3025,7 @@ export const register: Register = (on, options) => {
     if (!badge) return next(e)
     if (isDouble) {
       await setView($, v => ({ ...v, menu: null }))
-      await checkoutRef($, badge)
+      await checkoutRef($, badge, graph)
     } else await openMenu($, hash, badge)
     return next(e)
   }).catch(($, e, next) => next(e))

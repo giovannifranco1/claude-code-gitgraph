@@ -2647,3 +2647,18 @@ test('WE-02 logs follow the script output under the worktree until it ends; Stop
   expect(await ui.find({ type: 'Button', key: 'worktree-logs' })).toBeDefined()
   await ui.unmount()
 })
+
+test('GG-26 a remote branch ahead of its local one offers checkout & pull: the local branch, then a fast-forward pull', async ($, on) => {
+  const fake = newFake({ headRefs: 'HEAD -> main, origin/main, origin/feat', featTrack: 'behind 2' })
+  await setup($, on, fake)
+  const ui = await $.ui.mount(pane('terminal', 120))
+  await ui.pointer({ type: 'down', x: 1, y: 0, button: 'right', in: `pill:${M}:1` })
+  expect((await ui.find({ type: 'Button', key: 'menu-checkout' }))?.text).toMatch(/Checkout existing branch/)
+  await ui.press({ key: 'menu-checkout-pull' })
+  expect(callOf(fake, ['pull', '--ff-only', 'origin', 'feat'])).toBe(-1)
+  await ui.press({ key: 'menu-checkout-pull' })
+  const checkout = callOf(fake, ['checkout', 'feat'])
+  expect(checkout).toBeGreaterThan(-1)
+  expect(callOf(fake, ['pull', '--ff-only', 'origin', 'feat'])).toBeGreaterThan(checkout)
+  await ui.unmount()
+})
