@@ -1,4 +1,4 @@
-import type { Badge, FlowConfig, FlowTopic } from '../types'
+import type { Badge, FlowConfig, FlowTopic, Graph, Track } from '../types'
 import { flowMenuFor, preferredRemote } from './flow'
 
 export type MenuItem = {
@@ -74,26 +74,48 @@ export function defaultPushRemotes(badge: Badge, remotes: string[]): string[] {
   return first ? [first] : []
 }
 
-// What checking the ref out runs: a local branch by name, a remote one as a new
-// tracking branch; null where there is nothing to check out (the current branch, tags).
-export function checkoutArgs(badge: Badge): string[] | null {
+// Only behind, never diverged: the pull is a fast-forward, nothing to merge.
+const isOnlyBehind = (t: Partial<Track> | undefined) => !!t?.behind && !t.ahead
+
+// What checking the ref out runs: a local branch by name; a remote one, its local branch
+// when there is one, else a new tracking branch; null where there is nothing to check out
+// (the current branch, tags).
+export function checkoutArgs(badge: Badge, remotes: string[] = [], locals: string[] = []): string[] | null {
   if (badge.kind === 'branch') return ['checkout', badge.label]
-  if (badge.kind === 'remote') return ['switch', '--track', badge.label]
-  return null
+  if (badge.kind !== 'remote') return null
+  const local = localOf(badge.label, remotes, locals)
+  return local ? ['checkout', local] : ['switch', '--track', badge.label]
 }
+
+// The local branch of a remote one's name (`origin/feat` → `feat`), null when there is none.
+function localOf(ref: string, remotes: string[], locals: string[] = []): string | null {
+  const { branch } = splitRemote(ref, remotes)
+  return locals.includes(branch) ? branch : null
+}
+
+// Checks the branch out and brings in its remote's commits (VS Code Git Graph's
+// "Checkout & pull"): offered when the local branch is only behind.
+const checkoutPull = (branch: string, pull: string[]): MenuItem => ({
+  id: 'checkout-pull',
+  label: 'Checkout & pull',
+  runs: [['checkout', branch], ['pull', '--ff-only', ...pull]],
+  isNetwork: true,
+})
 
 // The ref's context menu, as the VS Code Git Graph offers it; a git flow work branch's
 // leads with its flow actions.
-export function menuFor(badge: Badge, remotes: string[], flow: FlowConfig | null = null): MenuItem[] {
+export function menuFor(badge: Badge, remotes: string[], flow: FlowConfig | null = null, graph: Pick<Graph, 'locals' | 'tracks'> = {}): MenuItem[] {
   const name = badge.label
   const copy: MenuItem = { id: 'copy', label: 'Copy name', copy: name }
   switch (badge.kind) {
     case 'head':
     case 'branch': {
       const isHead = badge.kind === 'head'
+      const checkout = [act('checkout', 'Checkout', checkoutArgs(badge) ?? [])]
+      if (isOnlyBehind(badge)) checkout.push(checkoutPull(name, []))
       return [
         ...flowMenuFor(name, flow),
-        ...(isHead ? [] : [act('checkout', 'Checkout', checkoutArgs(badge) ?? [])]),
+        ...(isHead ? [] : checkout),
         { id: 'rename', label: 'Rename…', isRename: true },
         ...pushItem(remotes, ['push', '-u', REMOTE, name]),
         ...(isHead
@@ -111,8 +133,10 @@ export function menuFor(badge: Badge, remotes: string[], flow: FlowConfig | null
     }
     case 'remote': {
       const { remote, branch } = splitRemote(name, remotes)
+      const local = localOf(name, remotes, graph.locals)
       return [
-        act('checkout', 'Checkout (new local branch)', checkoutArgs(badge) ?? []),
+        act('checkout', local ? 'Checkout existing branch' : 'Checkout (new local branch)', checkoutArgs(badge, remotes, graph.locals) ?? []),
+        ...(local && remote && isOnlyBehind(graph.tracks?.[local]) ? [checkoutPull(local, [remote, branch])] : []),
         ...(remote ? [act('fetch', 'Fetch', ['fetch', remote, branch], true)] : []),
         act('merge', 'Merge into current branch', ['merge', name]),
         { id: 'compare', label: 'Compare with current branch', compare: name },
