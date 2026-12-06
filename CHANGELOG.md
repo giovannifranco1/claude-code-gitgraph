@@ -4,6 +4,19 @@ Mudanças do Git Graph (`gitgraph`) por versão, no formato [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [1.10.1] - 2026-12-04
+
+### Alterado
+
+- Ícone novo em pixel art, em fundo escuro, no estilo do painel: commits em fila nas lanes da main, da develop e de uma feature (coral, verde-água e lilás), a ponta atual vazada e as mensagens à direita com os badges.
+- README com prints e GIF de demonstração novos, da interface atual (o menu da branch e o diálogo do Git Flow entram; os detalhes do commit, da interface antiga, saem).
+
+### Corrigido
+
+- O changelog e a versão da 1.10.0: as mudanças dela estavam em `[Unreleased]` e o `plugin.json` (e o badge do README) seguiam em 1.9.2, então a tela de changelog marcava a versão errada como a sua.
+
+## [1.10.0] - 2026-12-02
+
 ### Adicionado
 
 - **Checkout & pull** no menu da branch, como no Git Graph do VS Code: numa branch local atrás do upstream (só atrás, sem commits próprios), o menu oferece fazer checkout e trazer os commits com `git pull --ff-only`. Na branch remota (`origin/feat`) cuja local existe e está atrás, o mesmo item faz o checkout da local e o `pull --ff-only origin feat`.
