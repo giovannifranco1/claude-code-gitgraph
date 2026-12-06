@@ -10,7 +10,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Claude_Code-%E2%89%A5_2.1.308-D97757?logo=claude&logoColor=fff" alt="Claude Code 2.1.308 or newer">
-  <img src="https://img.shields.io/badge/version-1.9.2-blue" alt="Version">
+  <img src="https://img.shields.io/badge/version-1.10.1-blue" alt="Version">
   <img src="https://img.shields.io/badge/type-mod-6f42c1" alt="Claude Code mod">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License: MIT">
   <a href="https://www.claudemod.com/mods/gitgraph">
@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <img src="media/demo.gif" alt="gitgraph in Claude Code: the commit graph beside the chat, a branch menu, starting a git flow feature and a commit's details" width="900">
+  <img src="media/demo.gif" alt="gitgraph in Claude Code: the commit graph beside the chat, the uncommitted changes with a commit message written by Claude, a branch menu, the Git Flow dialog and a push" width="900">
 </p>
 
 > [!NOTE]
@@ -48,20 +48,25 @@ Then open the pane with:
 /gitgraph
 ```
 
+## Screenshots
+
+<p align="center">
+  <img src="media/graph.png" alt="The Git Graph pane: colored lanes, the uncommitted changes row, branch badges with their remotes, tags, dead branches with a ghost, authors and the Git Flow bar at the bottom" width="49%">
+  <img src="media/branch-menu.png" alt="A branch's menu in a dialog over the graph: finish hotfix, rebase on main, push branch, rename and copy name" width="49%">
+</p>
+<p align="center">
+  <img src="media/gitflow.png" alt="The Git Flow dialog: start a feature, bugfix, release or hotfix, and rebase or finish the hotfix you are on" width="49%">
+  <img src="media/settings.png" alt="The settings screen: the list's columns, user name and email per scope, the worktree folder, the remotes and the git flow names" width="49%">
+</p>
+
 ## Features
 
 - **The commit graph** of the session's repository, one row per commit: a colored lane per line of history, merges (`─╮`), forks (`─╯`) and crossings drawn the way the VS Code extension does, and an `Uncommitted changes` row on top while the working tree is dirty
 - **Ref badges** in the color of their lane, drawn in segments: a branch and its remotes in one badge, the remotes on a darker shade of its color (`[develop][origin github]`), with how far the branch is ahead of and behind its upstream (`[feat][origin ↑2 ↓1]`); a remote branch on another commit in that darker shade; the checked-out branch in bold with a hollow dot `○` before its badge; tags in the color of `main`, with a tag icon segment before the version; a dead branch (merged into `main`/`develop`, or deleted here) gray with a ghost. Up to two branch badges per commit, tags apart, the rest counted as `+N`; the first may fill the Description column before its name is cut
 - **All branches or just HEAD** with the switch in the header, and **Load more** past 300 commits
 - **Several repositories:** when the session folder holds more than one repo (or is no repo but has repos inside, up to three levels down), a `repo:` dropdown at the start of the header picks the one the graph and every action use; each option shows, in a right column, the branch that repo is on (`[develop]`)
-
-  <img src="media/graph.png" alt="The Git Graph pane docked beside the chat: colored lanes, branch and tag badges, authors, short hashes and the Git Flow bar at the bottom" width="800">
-
-- **Click a commit's text** to open its details: author, date, full message and every changed file with a diffstat bar. The ⋯ icon on its first row opens its actions: copy its hash, check it out, cherry-pick it or **reset the current branch to it (soft)**; below, create a branch on it. A soft reset moves the branch there and its changes stay staged: the branch moves there and its changes stay staged. As in the VS Code extension, a commit left behind stays in the graph while a ref keeps it (the branch you pushed, `origin/…`), so you can reset back to it
+- **Click a commit's text** to open its details: author, date, full message and every changed file with a diffstat bar. The ⋯ icon on its first row opens its actions: copy its hash, check it out, cherry-pick it or **reset the current branch to it (soft)**; below, create a branch on it. A soft reset moves the branch there and keeps its changes staged. As in the VS Code extension, a commit left behind stays in the graph while a ref keeps it (the branch you pushed, `origin/…`), so you can reset back to it
 - **Click the Uncommitted changes row** to commit, stash or reset them, in a dialog of their own (in the docked terminal pane). **Commit message** commits every change, new files too (`git add -A`, then `git commit`); **✨ suggest a message** has Claude (haiku) read the diff and the recent commits and write one in their style into the field, to review and edit before you press **commit**. Below, an optional message and **stash** run `git stash push --include-untracked`. **Reset changes…** asks for the mode: **Mixed** (`git reset`) unstages them and keeps the files, **Hard** (`git reset --hard`) discards the changes of tracked files; new files are kept either way
-
-  <img src="media/details.png" alt="A commit opened in the pane: hash badge, author, date, full message, changed files with +/- bars and the commit actions" width="800">
-
 - **Click a changed file** in a commit's or a stash's details for its diff, on a screen of its own: hunks, added and removed lines in color, without git's headers (a merge against its first parent; a stash against the commit it was made on). **← graph** or Escape goes back with the commit still open
 - **Worktrees:** the worktree icon in the header opens a screen with every worktree (path, branch, changed files); one copies its path or is removed (force when it has changes; the branch stays). **＋ New worktree** on that screen (on a branch typed: an existing one, or a new one off HEAD), **New worktree…** in a local branch's menu, or **New worktree here…** in a commit's actions (on a new branch) opens a dialog that names it after the branch and puts it in `.claude/worktrees/<name>` (or the folder set in Settings, or any **Path**, an empty folder already made included: outside the repository it warns that Claude's session can't reach it). **Create** runs `git worktree add`; **✨ Ask Claude** asks Claude to run it instead. A branch open in another worktree shows the worktree icon in its badge
 - **Worktree environments:** with a `worktrees` section in the repository's `gitgraph.json` (what `/nano-worktree init` writes), each worktree in its folder shows its environment status and gets a **↗ host** button per link (opens in the browser), **Up**, **Down**, **Logs** (followed live under it) and **Check**, each only when declared. With `new` and `remove` declared, Create and Remove run the project's script instead of `git worktree`. In the graph, a branch whose worktree environment is up gets a green `●` after its worktree mark.
@@ -74,7 +79,6 @@ Then open the pane with:
   - **Tag:** push, copy name, delete
   - **Double-click** a badge to check it out
 - **Dialogs:** in the docked terminal pane, menus, a commit's actions, push, delete, rename and every Git Flow action open in a dialog floating over the graph; the dialog's button runs at once, `cancel` or `close` runs nothing
-
 - **Push to the remotes you pick:** Push branch opens a choice of remotes, starting with the ones the branch tracks, plus `all`. A push to several remotes runs one push each and reports every failure by its remote
 - **Safe actions:** destructive ones ask for a second press (or run from their dialog's button); a spinner shows what git is doing and further presses wait for it; push and fetch never hang on a password prompt
 - **Find a commit by hash, message or author** from the search icon: the pane selects it and scrolls to it. With several matches the field keeps the term and says `Match 2/5`; find again for the next one, in a loop
@@ -85,9 +89,6 @@ Then open the pane with:
   - A finish or update that stops on a conflict offers **Continue** and **Abort**
   - A work branch's badge menu has the same actions; repositories without git flow get **Set up git flow…**, a form for your own names (`master`, `dev`, `feat/`, `fix/`…, prefilled from the branches the repo already has, plus an optional tag prefix), and **Use defaults** for the standard ones (`main`, `develop`, `feature/`, `bugfix/`, `release/`, `hotfix/`)
 - **Settings:** the list's **columns** (hide the author or the hash to give the graph and the description more room; for every repository, kept between sessions), user name and email for this repository or globally, the remotes (add, edit the URL, fetch, delete) and, where git flow is set up, its names with **Reconfigure…** to change them
-
-  <img src="media/settings.png" alt="The settings screen: user name and email per scope, and the remotes with their URLs" width="800">
-
 - **Always current:** after every Bash call Claude makes and every 5 seconds while the pane is open, gitgraph compares the repository's refs and status and reloads only when something changed. The header's icon buttons: **search** (magnifier) opens the search; **settings** (gear) opens the repository settings; **changelog** (☰) shows what changed in each version, yours marked; **fetch** (cloud) runs `git fetch --all` (in a dialog while it runs, in the docked terminal pane) and redraws the graph with what the remotes brought; **refresh** reloads everything on screen and flashes `✓`
 - **Light on big histories:** only the rows on screen are drawn, so scrolling stays smooth with hundreds of commits; in the docked terminal pane gitgraph scrolls its own rows, so the header and footer hold still. The graph column is as wide as the rows on screen need
 
