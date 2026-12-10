@@ -2648,18 +2648,34 @@ test('WE-02 logs follow the script output under the worktree until it ends; Stop
   await ui.unmount()
 })
 
-test('GG-26 a remote branch ahead of its local one offers checkout & pull: the local branch, then a fast-forward pull', async ($, on) => {
+test('GG-28 the menu checkout of a remote branch ahead of its local one asks: checkout the existing branch, or checkout & pull', async ($, on) => {
   const fake = newFake({ headRefs: 'HEAD -> main, origin/main, origin/feat', featTrack: 'behind 2' })
   await setup($, on, fake)
   const ui = await $.ui.mount(pane('terminal', 120))
   await ui.pointer({ type: 'down', x: 1, y: 0, button: 'right', in: `pill:${M}:1` })
   expect((await ui.find({ type: 'Button', key: 'menu-checkout' }))?.text).toMatch(/Checkout existing branch/)
-  await ui.press({ key: 'menu-checkout-pull' })
-  expect(callOf(fake, ['pull', '--ff-only', 'origin', 'feat'])).toBe(-1)
-  await ui.press({ key: 'menu-checkout-pull' })
+  expect(await ui.find({ type: 'Button', key: 'menu-checkout-pull' })).toBeUndefined()
+  await ui.press({ key: 'menu-checkout' })
+  expect(callOf(fake, ['checkout', 'feat'])).toBe(-1)
+  await ui.press({ key: 'checkout-choice-pull' })
   const checkout = callOf(fake, ['checkout', 'feat'])
   expect(checkout).toBeGreaterThan(-1)
   expect(callOf(fake, ['pull', '--ff-only', 'origin', 'feat'])).toBeGreaterThan(checkout)
+  await ui.unmount()
+})
+
+test('GG-28 the commit details checkout of a branch behind its upstream asks too; in step it checks out as before', async ($, on) => {
+  const fake = newFake({ featTrack: 'behind 2' })
+  await setup($, on, fake)
+  const ui = await $.ui.mount(pane('terminal', 100))
+  await ui.press({ key: B })
+  await ui.press({ key: 'detail-actions-toggle' })
+  await ui.press({ key: 'checkout' })
+  expect(callOf(fake, ['checkout', 'feat'])).toBe(-1)
+  expect(await ui.find({ type: 'Text', text: /feat is 2 commits behind its upstream/ })).toBeDefined()
+  await ui.press({ key: 'checkout-choice-existing' })
+  expect(callOf(fake, ['checkout', 'feat'])).toBeGreaterThan(-1)
+  expect(fake.calls.some(c => c[1] === 'pull')).toBe(false)
   await ui.unmount()
 })
 

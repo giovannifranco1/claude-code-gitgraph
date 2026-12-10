@@ -518,6 +518,9 @@ async function openMenu($: EngineInterface, hash: string, badge: Badge): Promise
   await setView($, (v): View => ({ ...v, ...CLOSED, menu: isMenuOpen(v.menu, hash, badge) ? null : { hash, badge } }))
 }
 
+// The checkout choice of a branch behind its remote, over its ref's menu.
+const openCheckoutChoice = ($: EngineInterface, hash: string, badge: Badge) => setView($, (v): View => ({ ...v, ...CLOSED, menu: { hash, badge }, isChoosingCheckout: true }))
+
 async function runAction($: EngineInterface, args: string[], done: string, isNetwork = false): Promise<void> {
   await runActions($, [args], done, `Running git ${args[0]}…`, isNetwork)
 }
@@ -1562,6 +1565,13 @@ function menuEntry($: EngineInterface, ctx: Ctx, badge: Badge, item: MenuItem): 
       isActive: view.isRenaming,
       onPress: () => setView($, v => ({ ...v, isRenaming: !v.isRenaming, isDeleting: false, push: null, confirm: null })),
     }
+  // a checkout that can pull asks first (the choice is the confirmation)
+  if (item.choice)
+    return {
+      label: item.label,
+      isActive: view.isChoosingCheckout,
+      onPress: () => setView($, v => ({ ...v, isChoosingCheckout: !v.isChoosingCheckout, isRenaming: false, isDeleting: false, push: null, confirm: null })),
+    }
   return armedEntry($, ctx, `menu:${item.id}:${badge.kind}:${badge.label}`, item.label, () => runMenuItem($, item, badge))
 }
 
@@ -1657,8 +1667,8 @@ function deleteSwitches($: EngineInterface, ctx: Ctx, remotes: string[]) {
   ]
 }
 
-// What a double click on a branch behind its remote asks: the note, then checkout the
-// existing branch, or checkout & pull (the menu's own item), or cancel.
+// What a checkout of a branch only behind its remote asks (from the menu, the commit
+// details or a double click): the note, then checkout, checkout & pull, or cancel.
 const choiceNote = ({ local, behind, upstream }: CheckoutChoice) => `${local} is ${behind} commit${behind === 1 ? '' : 's'} behind ${upstream}.`
 
 function checkoutChoiceButtons($: EngineInterface, ctx: Ctx, badge: Badge, choice: CheckoutChoice) {
@@ -1685,7 +1695,7 @@ function menuItemForm($: EngineInterface, ctx: Ctx, badge: Badge, item: MenuItem
     // with the remote switch too, the button gets a row of its own
     return remotes.length ? [line(ctx, deleteSwitches($, ctx, remotes), 2), line(ctx, run)] : [line(ctx, [...deleteSwitches($, ctx, remotes), run], 2)]
   }
-  const choice = item.id === 'checkout' && view.isChoosingCheckout ? checkoutChoice(badge, ctx.graph.remotes, ctx.graph) : null
+  const choice = view.isChoosingCheckout ? item.choice : undefined
   if (choice) return [line(ctx, <ctx.els.Text>{choiceNote(choice)}</ctx.els.Text>), ...checkoutChoiceButtons($, ctx, badge, choice).map(b => line(ctx, b))]
   if (item.isRename && view.isRenaming && Input)
     return [line(ctx, <Input key="rename" label="New name" value={badge.label} submitLabel="rename" autoFocus onSubmit={value => renameBranch($, badge.label, value)} />)]
@@ -1852,6 +1862,7 @@ function refMenuRows($: EngineInterface, ctx: Ctx, hash: string, badges: Badge[]
 function commitActions($: EngineInterface, ctx: Ctx, commit: GraphRow['commit']): RenderChildren[] {
   const { graph } = ctx
   const branch = localBranch(commit.refs)
+  const branchBadge: Badge | null = branch ? { kind: 'branch', label: branch, remotes: [] } : null
   const head = headName(graph)
   const isHere = commit.hash === graph.head
   const item = (id: string, label: string, run: () => Promise<void>): ListItem => ({ id, entry: armedEntry($, ctx, `${id}:${commit.hash}`, label, run) })
@@ -1863,9 +1874,11 @@ function commitActions($: EngineInterface, ctx: Ctx, commit: GraphRow['commit'])
     [
       ...(isCheckedOut(commit.refs)
         ? []
-        : [item('checkout', `Checkout ${branch ?? '(detached)'}`, () =>
-            runAction($, (branch && checkoutArgs({ kind: 'branch', label: branch, remotes: [] })) || ['checkout', '--detach', commit.hash], `Checked out ${branch ?? short(commit.hash)}`),
-          )]),
+        : branchBadge && checkoutChoice(branchBadge, graph.remotes, graph)
+          ? [plain('checkout', `Checkout ${branch}`, () => openCheckoutChoice($, commit.hash, branchBadge))]
+          : [item('checkout', `Checkout ${branch ?? '(detached)'}`, () =>
+              runAction($, (branchBadge && checkoutArgs(branchBadge)) || ['checkout', '--detach', commit.hash], `Checked out ${branch ?? short(commit.hash)}`),
+            )]),
       ...(isHere ? [] : [item('pick', 'Cherry-pick', () => runAction($, ['cherry-pick', commit.hash], `Cherry-picked ${short(commit.hash)}`))]),
     ],
     [plain('copy', 'Copy hash', pe => copyText($, commit.hash, `Copied hash ${short(commit.hash)}`, pe.surface))],
@@ -3052,7 +3065,7 @@ export const register: Register = (on, options) => {
     if (!badge) return next(e)
     if (!isDouble) await openMenu($, hash, badge)
     // the first click opened the menu: the choice opens over it, the plain checkout closes it
-    else if (checkoutChoice(badge, graph.remotes, graph)) await setView($, (v): View => ({ ...v, ...CLOSED, menu: { hash, badge }, isChoosingCheckout: true }))
+    else if (checkoutChoice(badge, graph.remotes, graph)) await openCheckoutChoice($, hash, badge)
     else {
       await setView($, v => ({ ...v, menu: null }))
       await checkoutRef($, badge, graph)

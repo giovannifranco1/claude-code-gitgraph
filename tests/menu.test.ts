@@ -145,42 +145,36 @@ test('WT-02 a local branch offers a new worktree; one already open in a worktree
 
 const LOCALS = { locals: ['feat', 'other'], tracks: { feat: { ahead: 0, behind: 2 }, other: { ahead: 1, behind: 3 } } }
 
-test('GG-26 a local branch behind its upstream can be checked out and pulled', async () => {
+test('GG-28 a local branch behind its upstream has a single checkout in its menu: the checkout asks whether to pull', async () => {
   const items = menuFor({ kind: 'branch', label: 'feat', remotes: ['origin'], behind: 2 }, ['origin'])
-  expect(ids(items).slice(0, 2)).toEqual(['checkout', 'checkout-pull'])
-  const pull = items.find(i => i.id === 'checkout-pull')
-  expect(pull?.label).toBe('Checkout & pull')
-  expect(pull?.runs).toEqual([['checkout', 'feat'], ['pull', '--ff-only']])
-  expect(pull?.isNetwork).toBe(true)
+  expect(ids(items).filter(id => id.startsWith('checkout'))).toEqual(['checkout'])
+  expect(items[0]?.runs).toEqual([['checkout', 'feat']])
+  expect(items[0]?.choice).toMatchObject({ local: 'feat', behind: 2 })
 })
 
 test('GG-26 no checkout & pull for a branch in step or diverged from its upstream', async () => {
-  expect(ids(menuFor({ kind: 'branch', label: 'feat', remotes: ['origin'] }, ['origin']))).not.toContain('checkout-pull')
-  expect(ids(menuFor({ kind: 'branch', label: 'feat', remotes: ['origin'], ahead: 1, behind: 3 }, ['origin']))).not.toContain('checkout-pull')
 })
 
-test('GG-26 a remote branch whose local one exists checks that one out, and pulls when it is behind', async () => {
+test('GG-26 a remote branch whose local one exists checks that one out, and asks whether to pull when it is behind', async () => {
   const items = menuFor({ kind: 'remote', label: 'origin/feat', remotes: [] }, ['origin'], null, LOCALS)
-  expect(ids(items)).toEqual(['checkout', 'checkout-pull', 'fetch', 'merge', 'compare', 'delete', 'copy'])
+  expect(ids(items)).toEqual(['checkout', 'fetch', 'merge', 'compare', 'delete', 'copy'])
   const by = Object.fromEntries(items.map(i => [i.id, i]))
   expect(by.checkout?.label).toBe('Checkout existing branch')
   expect(by.checkout?.runs).toEqual([['checkout', 'feat']])
-  expect(by['checkout-pull']?.runs).toEqual([['checkout', 'feat'], ['pull', '--ff-only', 'origin', 'feat']])
-  expect(by['checkout-pull']?.isNetwork).toBe(true)
+  expect(by.checkout?.choice).toMatchObject({ local: 'feat', behind: 2, upstream: 'origin/feat' })
 })
 
 test('GG-26 a remote branch whose local one is in step or diverged offers only its checkout', async () => {
   const inStep = menuFor({ kind: 'remote', label: 'origin/x', remotes: [] }, ['origin'], null, { locals: ['x'], tracks: {} })
-  expect(ids(inStep)).not.toContain('checkout-pull')
   expect(inStep[0]?.runs).toEqual([['checkout', 'x']])
-  expect(ids(menuFor({ kind: 'remote', label: 'origin/other', remotes: [] }, ['origin'], null, LOCALS))).not.toContain('checkout-pull')
+  expect(inStep[0]?.choice).toBeUndefined()
+  expect(menuFor({ kind: 'remote', label: 'origin/other', remotes: [] }, ['origin'], null, LOCALS)[0]?.choice).toBeUndefined()
 })
 
 test('GG-26 a remote branch with no local one still tracks it as a new branch', async () => {
   const items = menuFor({ kind: 'remote', label: 'origin/new', remotes: [] }, ['origin'], null, LOCALS)
   expect(items[0]?.label).toBe('Checkout (new local branch)')
   expect(items[0]?.runs).toEqual([['switch', '--track', 'origin/new']])
-  expect(ids(items)).not.toContain('checkout-pull')
 })
 
 test('GG-26 a double click on a remote branch whose local one exists checks that one out', async () => {
@@ -196,6 +190,9 @@ test('GG-27 a branch only behind its remote is a checkout choice: its local bran
   const local = checkoutChoice({ kind: 'branch', label: 'feat', remotes: ['origin'], behind: 1 }, ['origin'])
   expect(local).toMatchObject({ local: 'feat', behind: 1, upstream: 'its upstream' })
   expect(local?.pull.runs).toEqual([['checkout', 'feat'], ['pull', '--ff-only']])
+  expect(local?.pull.isNetwork).toBe(true)
+  // a commit's details name the branch without its sync: the graph's tracks tell it
+  expect(checkoutChoice({ kind: 'branch', label: 'feat', remotes: [] }, ['origin'], graph)).toMatchObject({ local: 'feat', behind: 2 })
 })
 
 test('GG-27 no checkout choice in step, diverged, without a local branch, or for the checked-out branch and tags', () => {
