@@ -6,6 +6,7 @@ export const CLOSED = {
   confirm: null,
   menu: null,
   isRenaming: false,
+  isChoosingCheckout: false,
   isDeleting: false,
   isForce: false,
   isDeletingRemote: false,
