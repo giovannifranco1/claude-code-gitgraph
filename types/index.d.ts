@@ -136,6 +136,8 @@ export type View = {
   confirm: string | null
   menu: { hash: string; badge: Badge } | null
   isRenaming: boolean
+  // A double click on a branch behind its remote asks: checkout the existing branch, or checkout & pull.
+  isChoosingCheckout: boolean
   // The menu's branch delete is asking, whether to force it, and whether to delete it on its
   // remotes too (both off each time it opens).
   isDeleting: boolean

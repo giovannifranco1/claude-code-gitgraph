@@ -10,7 +10,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Claude_Code-%E2%89%A5_2.1.308-D97757?logo=claude&logoColor=fff" alt="Claude Code 2.1.308 or newer">
-  <img src="https://img.shields.io/badge/version-1.10.1-blue" alt="Version">
+  <img src="https://img.shields.io/badge/version-1.10.2-blue" alt="Version">
   <img src="https://img.shields.io/badge/type-mod-6f42c1" alt="Claude Code mod">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License: MIT">
   <a href="https://www.claudemod.com/mods/gitgraph">
@@ -74,10 +74,10 @@ Then open the pane with:
 - **Compare two points:** **Compare with HEAD** or **Mark for compare** in a commit's actions (its row then ends its description with a blue git compare icon, `①` without a Nerd Font, and **Compare with abc1234** shows in another's; **Unmark for compare** takes it off), or **Compare with current branch** in a branch's menu. The comparison says how far apart they are (`feat: 3 ahead, 1 behind main`) and lists the files that differ; click one for its diff between the two
 - **Stashes in the graph:** each stash is a row with a `◇` off the commit it was made on, its name (`stash@{0}`) in a badge. Click it for its files (new ones too) and **Apply stash**, **Pop stash** or **Drop stash…** (pressed twice)
 - **Click a badge** for its ref's menu, a list in groups (a right click works too; where clicks do not reach the pane, open a commit and use its **Branch actions** buttons):
-  - **Local branch:** checkout, checkout & pull (when it is behind its upstream), push branch, merge into the current branch, rebase the current branch on it, rename, copy name, delete branch (with an optional `force` and, when a remote has it, **also on origin** to delete it there too, both off by default)
-  - **Remote branch:** checkout as a new tracking branch (or the existing local one, with checkout & pull when it is behind), fetch, merge, copy name, delete on the remote
+  - **Local branch:** checkout (when it is behind its upstream, it asks whether to pull the changes too), push branch, merge into the current branch, rebase the current branch on it, rename, copy name, delete branch (with an optional `force` and, when a remote has it, **also on origin** to delete it there too, both off by default)
+  - **Remote branch:** checkout as a new tracking branch (or the existing local one, asking whether to pull when it is behind), fetch, merge, copy name, delete on the remote
   - **Tag:** push, copy name, delete
-  - **Double-click** a badge to check it out
+  - **Double-click** a badge to check it out; when its local branch is behind the remote, it asks whether to pull the changes too
 - **Dialogs:** in the docked terminal pane, menus, a commit's actions, push, delete, rename and every Git Flow action open in a dialog floating over the graph; the dialog's button runs at once, `cancel` or `close` runs nothing
 - **Push to the remotes you pick:** Push branch opens a choice of remotes, starting with the ones the branch tracks, plus `all`. A push to several remotes runs one push each and reports every failure by its remote
 - **Safe actions:** destructive ones ask for a second press (or run from their dialog's button); a spinner shows what git is doing and further presses wait for it; push and fetch never hang on a password prompt

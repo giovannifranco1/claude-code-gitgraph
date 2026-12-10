@@ -21,6 +21,8 @@ export type MenuItem = {
   compare?: string
   // A local branch's worktree: a new one on it, or the one it is open in.
   worktree?: 'new' | 'show'
+  // A checkout of a branch only behind its remote: it asks whether to pull too.
+  choice?: CheckoutChoice
 }
 
 export const REMOTE = '<remote>'
@@ -93,14 +95,35 @@ function localOf(ref: string, remotes: string[], locals: string[] = []): string 
   return locals.includes(branch) ? branch : null
 }
 
-// Checks the branch out and brings in its remote's commits (VS Code Git Graph's
-// "Checkout & pull"): offered when the local branch is only behind.
+// Checks the branch out and brings in its remote's commits: what the checkout choice's
+// "& pull changes" runs.
 const checkoutPull = (branch: string, pull: string[]): MenuItem => ({
   id: 'checkout-pull',
   label: 'Checkout & pull',
   runs: [['checkout', branch], ['pull', '--ff-only', ...pull]],
   isNetwork: true,
 })
+
+// A branch only behind its remote, as a checkout can pull it: the local branch (a remote
+// branch's own local one), how far behind, what it is behind, and its checkout & pull;
+// null for any other ref. Its checkout (the menu's, the details', a double click) asks
+// first, as VS Code Git Graph does. A branch's sync is its badge's, else the graph's tracks.
+export type CheckoutChoice = { local: string; behind: number; upstream: string; pull: MenuItem }
+
+export function checkoutChoice(badge: Badge, remotes: string[], graph: Pick<Graph, 'locals' | 'tracks'> = {}): CheckoutChoice | null {
+  if (badge.kind === 'branch') {
+    const track = badge.behind || badge.ahead ? badge : graph.tracks?.[badge.label]
+    return track && isOnlyBehind(track) ? { local: badge.label, behind: track.behind ?? 0, upstream: 'its upstream', pull: checkoutPull(badge.label, []) } : null
+  }
+  if (badge.kind !== 'remote') return null
+  const { remote, branch } = splitRemote(badge.label, remotes)
+  const local = localOf(badge.label, remotes, graph.locals)
+  const track = local ? graph.tracks?.[local] : undefined
+  if (!local || !remote || !track || !isOnlyBehind(track)) return null
+  return { local, behind: track.behind, upstream: badge.label, pull: checkoutPull(local, [remote, branch]) }
+}
+
+const withChoice = (item: MenuItem, choice: CheckoutChoice | null): MenuItem => (choice ? { ...item, choice } : item)
 
 // The ref's context menu, as the VS Code Git Graph offers it; a git flow work branch's
 // leads with its flow actions.
@@ -111,11 +134,9 @@ export function menuFor(badge: Badge, remotes: string[], flow: FlowConfig | null
     case 'head':
     case 'branch': {
       const isHead = badge.kind === 'head'
-      const checkout = [act('checkout', 'Checkout', checkoutArgs(badge) ?? [])]
-      if (isOnlyBehind(badge)) checkout.push(checkoutPull(name, []))
       return [
         ...flowMenuFor(name, flow),
-        ...(isHead ? [] : checkout),
+        ...(isHead ? [] : [withChoice(act('checkout', 'Checkout', checkoutArgs(badge) ?? []), checkoutChoice(badge, remotes, graph))]),
         { id: 'rename', label: 'Rename…', isRename: true },
         ...pushItem(remotes, ['push', '-u', REMOTE, name]),
         ...(isHead
@@ -135,8 +156,7 @@ export function menuFor(badge: Badge, remotes: string[], flow: FlowConfig | null
       const { remote, branch } = splitRemote(name, remotes)
       const local = localOf(name, remotes, graph.locals)
       return [
-        act('checkout', local ? 'Checkout existing branch' : 'Checkout (new local branch)', checkoutArgs(badge, remotes, graph.locals) ?? []),
-        ...(local && remote && isOnlyBehind(graph.tracks?.[local]) ? [checkoutPull(local, [remote, branch])] : []),
+        withChoice(act('checkout', local ? 'Checkout existing branch' : 'Checkout (new local branch)', checkoutArgs(badge, remotes, graph.locals) ?? []), checkoutChoice(badge, remotes, graph)),
         ...(remote ? [act('fetch', 'Fetch', ['fetch', remote, branch], true)] : []),
         act('merge', 'Merge into current branch', ['merge', name]),
         { id: 'compare', label: 'Compare with current branch', compare: name },
