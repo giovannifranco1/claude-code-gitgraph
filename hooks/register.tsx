@@ -18,7 +18,7 @@ import { conflictedFiles, deadOf, detailArgs, detailOf, isPseudoRow, isStashRow,
 import { basesOf, defaultTagMessage, finishSteps, mainOf, unmergedArgs, flowArgs, flowCliOf, nextVersion, parseFlowConfig, resumeStep, topicFor, topicOf, typeOf } from './flow'
 import { BRANCH_REFS_ARGS, branchNamesOf, DEFAULT_FORM, initArgs, initFormError, initFormFor, staleBaseArgs, trimForm } from './flowinit'
 import { cleanMessage, COMMIT_SYSTEM, commitPrompt, commitRuns, contextArgs, newFiles } from './commit'
-import { checkoutArgs, defaultPushRemotes, deleteBranchSteps, type MenuItem, menuFor, menuGroups, pushRuns, renameArgs, type ResetMode, resetArgs, stashArgs, STASH_DONE, stashRunArgs, type StashVerb } from './menu'
+import { checkoutArgs, type CheckoutChoice, checkoutChoice, defaultPushRemotes, deleteBranchSteps, type MenuItem, menuFor, menuGroups, pushRuns, renameArgs, type ResetMode, resetArgs, stashArgs, STASH_DONE, stashRunArgs, type StashVerb } from './menu'
 import { drawPill, type PillProps, type PillSegment, shade } from './pilldraw'
 import { BRANCH_ARGS, FIND_ARGS, UPSTREAM_ARGS, parseBranch, parseUpstream, parseRepos, pickActive, branchColumn, repoLabel } from './repos'
 import { addRemotePlan, isRemoteUrl, parseRemotes, userConfigArgs } from './settings'
@@ -96,7 +96,7 @@ const NERD_FONT_CHECK = 'ls ~/Library/Fonts /Library/Fonts ~/.local/share/fonts 
 
 const DEFAULT_FLOW: FlowView = { starting: null, finishing: null, opts: { isNoFf: true, isPush: true, isKeep: true }, tagMessage: null, conflict: null, init: null, confirming: null, isMenuOpen: false }
 const EMPTY_GRAPH: Graph = { status: 'idle', rows: [], head: '', branch: '', conflicts: 0, remotes: [], hasMore: false }
-const DEFAULT_VIEW: View = { scope: 'all', limit: PAGE, selected: null, confirm: null, menu: null, isRenaming: false, isDeleting: false, isForce: false, isDeletingRemote: false, push: null, running: null, screen: 'graph', configScope: 'local', editingRemote: null, isAddingRemote: false, remoteDraft: '', scrollTo: null, isSearching: false, search: '', commitDraft: '', isSuggesting: false, uncommittedForm: null, diff: null, compare: null, compareMark: null, worktreeSelected: null, worktreeRemoving: null, worktreeRunning: null, worktreeForm: null, commitStep: 'files', commitFiles: [], refresh: 'idle', isOpen: false, flow: DEFAULT_FLOW, isActionsOpen: false, notice: null }
+const DEFAULT_VIEW: View = { scope: 'all', limit: PAGE, selected: null, confirm: null, menu: null, isRenaming: false, isChoosingCheckout: false, isDeleting: false, isForce: false, isDeletingRemote: false, push: null, running: null, screen: 'graph', configScope: 'local', editingRemote: null, isAddingRemote: false, remoteDraft: '', scrollTo: null, isSearching: false, search: '', commitDraft: '', isSuggesting: false, uncommittedForm: null, diff: null, compare: null, compareMark: null, worktreeSelected: null, worktreeRemoving: null, worktreeRunning: null, worktreeForm: null, commitStep: 'files', commitFiles: [], refresh: 'idle', isOpen: false, flow: DEFAULT_FLOW, isActionsOpen: false, notice: null }
 
 // Tagged with the shape of Graph: one an older version kept (`merged` as a list of names, say)
 // reads as absent after a reload, and the next load fills it again.
@@ -1562,11 +1562,11 @@ function menuEntry($: EngineInterface, ctx: Ctx, badge: Badge, item: MenuItem): 
       isActive: view.isRenaming,
       onPress: () => setView($, v => ({ ...v, isRenaming: !v.isRenaming, isDeleting: false, push: null, confirm: null })),
     }
-  const runs = item.runs ?? []
-  return armedEntry($, ctx, `menu:${item.id}:${badge.kind}:${badge.label}`, item.label, () =>
-    runActions($, runs, `${item.label}: ${badge.label} ✓`, `${item.label}: ${badge.label}…`, item.isNetwork),
-  )
+  return armedEntry($, ctx, `menu:${item.id}:${badge.kind}:${badge.label}`, item.label, () => runMenuItem($, item, badge))
 }
+
+const runMenuItem = ($: EngineInterface, item: MenuItem, badge: Badge) =>
+  runActions($, item.runs ?? [], `${item.label}: ${badge.label} ✓`, `${item.label}: ${badge.label}…`, item.isNetwork)
 
 // One row of a list of actions (a ref's menu, a commit's actions), flush left: the active
 // one bold and colored, a `◂` after it, so no label moves.
@@ -1657,6 +1657,23 @@ function deleteSwitches($: EngineInterface, ctx: Ctx, remotes: string[]) {
   ]
 }
 
+// What a double click on a branch behind its remote asks: the note, then checkout the
+// existing branch, or checkout & pull (the menu's own item), or cancel.
+const choiceNote = ({ local, behind, upstream }: CheckoutChoice) => `${local} is ${behind} commit${behind === 1 ? '' : 's'} behind ${upstream}.`
+
+function checkoutChoiceButtons($: EngineInterface, ctx: Ctx, badge: Badge, choice: CheckoutChoice) {
+  const { Button } = ctx.els
+  return [
+    <Button key="checkout-choice-existing" onPress={() => checkoutRef($, badge, ctx.graph)}>
+      Checkout the existing branch
+    </Button>,
+    <Button key="checkout-choice-pull" variant="primary" autoFocus onPress={() => runMenuItem($, choice.pull, badge)}>
+      Checkout the existing branch & pull changes
+    </Button>,
+    closeButton(ctx, 'checkout-choice-cancel', () => closeMenu($), 'cancel'),
+  ]
+}
+
 // The form a menu item opened: the push's remotes, the delete's switches, the new name.
 function menuItemForm($: EngineInterface, ctx: Ctx, badge: Badge, item: MenuItem): RenderChildren[] {
   const { view, Input } = ctx
@@ -1668,6 +1685,8 @@ function menuItemForm($: EngineInterface, ctx: Ctx, badge: Badge, item: MenuItem
     // with the remote switch too, the button gets a row of its own
     return remotes.length ? [line(ctx, deleteSwitches($, ctx, remotes), 2), line(ctx, run)] : [line(ctx, [...deleteSwitches($, ctx, remotes), run], 2)]
   }
+  const choice = item.id === 'checkout' && view.isChoosingCheckout ? checkoutChoice(badge, ctx.graph.remotes, ctx.graph) : null
+  if (choice) return [line(ctx, <ctx.els.Text>{choiceNote(choice)}</ctx.els.Text>), ...checkoutChoiceButtons($, ctx, badge, choice).map(b => line(ctx, b))]
   if (item.isRename && view.isRenaming && Input)
     return [line(ctx, <Input key="rename" label="New name" value={badge.label} submitLabel="rename" autoFocus onSubmit={value => renameBranch($, badge.label, value)} />)]
   return []
@@ -1687,7 +1706,8 @@ function menuBody($: EngineInterface, ctx: Ctx, badge: Badge): RenderChildren[] 
   )
 }
 
-const closeMenuButton = ($: EngineInterface, ctx: Ctx) => closeButton(ctx, 'menu-close', () => setView($, v => ({ ...v, menu: null, isRenaming: false })))
+const closeMenu = ($: EngineInterface) => setView($, v => ({ ...v, ...CLOSED }))
+const closeMenuButton = ($: EngineInterface, ctx: Ctx) => closeButton(ctx, 'menu-close', () => closeMenu($))
 
 // A ref's menu framed under its row (off a docked terminal pane): the pill and close, then the list.
 function renderMenu($: EngineInterface, ctx: Ctx, { cells }: GraphRow, badge: Badge) {
@@ -1702,6 +1722,13 @@ function renderMenu($: EngineInterface, ctx: Ctx, { cells }: GraphRow, badge: Ba
 function menuFormDialog($: EngineInterface, ctx: Ctx, badge: Badge): Omit<Dialog, 'color'> | null {
   const { els: { Button }, view, graph, Input } = ctx
   if (view.running) return null
+  const choice = view.isChoosingCheckout ? checkoutChoice(badge, graph.remotes, graph) : null
+  if (choice)
+    return {
+      title: `Checkout ${badge.label}`,
+      rows: [line(ctx, <ctx.els.Text>{choiceNote(choice)}</ctx.els.Text>)],
+      actions: line(ctx, checkoutChoiceButtons($, ctx, badge, choice), 2),
+    }
   const items = menuFor(badge, graph.remotes, ctx.flow?.config ?? null, graph)
   const push = items.find(i => i.pushArgs)
   if (view.push && push) {
@@ -3023,10 +3050,13 @@ export const register: Register = (on, options) => {
     const isDouble = button === 'left' && lastPillClick.key === e.element && now - lastPillClick.at <= DOUBLE_CLICK_MS
     lastPillClick = button === 'left' && !isDouble ? { key: e.element, at: now } : { key: '', at: 0 }
     if (!badge) return next(e)
-    if (isDouble) {
+    if (!isDouble) await openMenu($, hash, badge)
+    // the first click opened the menu: the choice opens over it, the plain checkout closes it
+    else if (checkoutChoice(badge, graph.remotes, graph)) await setView($, (v): View => ({ ...v, ...CLOSED, menu: { hash, badge }, isChoosingCheckout: true }))
+    else {
       await setView($, v => ({ ...v, menu: null }))
       await checkoutRef($, badge, graph)
-    } else await openMenu($, hash, badge)
+    }
     return next(e)
   }).catch(($, e, next) => next(e))
 

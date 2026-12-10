@@ -102,6 +102,21 @@ const checkoutPull = (branch: string, pull: string[]): MenuItem => ({
   isNetwork: true,
 })
 
+// A branch only behind its remote, as a checkout can pull it: the local branch (a remote
+// branch's own local one), how far behind, what it is behind, and its "Checkout & pull";
+// null for any other ref. A double click on it asks, as VS Code Git Graph does.
+export type CheckoutChoice = { local: string; behind: number; upstream: string; pull: MenuItem }
+
+export function checkoutChoice(badge: Badge, remotes: string[], graph: Pick<Graph, 'locals' | 'tracks'> = {}): CheckoutChoice | null {
+  if (badge.kind === 'branch') return isOnlyBehind(badge) ? { local: badge.label, behind: badge.behind ?? 0, upstream: 'its upstream', pull: checkoutPull(badge.label, []) } : null
+  if (badge.kind !== 'remote') return null
+  const { remote, branch } = splitRemote(badge.label, remotes)
+  const local = localOf(badge.label, remotes, graph.locals)
+  const track = local ? graph.tracks?.[local] : undefined
+  if (!local || !remote || !track || !isOnlyBehind(track)) return null
+  return { local, behind: track.behind, upstream: badge.label, pull: checkoutPull(local, [remote, branch]) }
+}
+
 // The ref's context menu, as the VS Code Git Graph offers it; a git flow work branch's
 // leads with its flow actions.
 export function menuFor(badge: Badge, remotes: string[], flow: FlowConfig | null = null, graph: Pick<Graph, 'locals' | 'tracks'> = {}): MenuItem[] {
@@ -111,8 +126,8 @@ export function menuFor(badge: Badge, remotes: string[], flow: FlowConfig | null
     case 'head':
     case 'branch': {
       const isHead = badge.kind === 'head'
-      const checkout = [act('checkout', 'Checkout', checkoutArgs(badge) ?? [])]
-      if (isOnlyBehind(badge)) checkout.push(checkoutPull(name, []))
+      const pull = checkoutChoice(badge, remotes)?.pull
+      const checkout = [act('checkout', 'Checkout', checkoutArgs(badge) ?? []), ...(pull ? [pull] : [])]
       return [
         ...flowMenuFor(name, flow),
         ...(isHead ? [] : checkout),
@@ -134,9 +149,10 @@ export function menuFor(badge: Badge, remotes: string[], flow: FlowConfig | null
     case 'remote': {
       const { remote, branch } = splitRemote(name, remotes)
       const local = localOf(name, remotes, graph.locals)
+      const pull = checkoutChoice(badge, remotes, graph)?.pull
       return [
         act('checkout', local ? 'Checkout existing branch' : 'Checkout (new local branch)', checkoutArgs(badge, remotes, graph.locals) ?? []),
-        ...(local && remote && isOnlyBehind(graph.tracks?.[local]) ? [checkoutPull(local, [remote, branch])] : []),
+        ...(pull ? [pull] : []),
         ...(remote ? [act('fetch', 'Fetch', ['fetch', remote, branch], true)] : []),
         act('merge', 'Merge into current branch', ['merge', name]),
         { id: 'compare', label: 'Compare with current branch', compare: name },

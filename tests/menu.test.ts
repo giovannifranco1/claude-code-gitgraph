@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import type { FlowConfig } from '../types'
-import { checkoutArgs, deleteBranchArgs, deleteBranchSteps, defaultPushRemotes, menuFor, menuGroups, pushRuns, renameArgs, resetArgs, splitRemote, stashArgs, stashRunArgs } from '../hooks/menu'
+import type { Badge, FlowConfig } from '../types'
+import { checkoutArgs, checkoutChoice, deleteBranchArgs, deleteBranchSteps, defaultPushRemotes, menuFor, menuGroups, pushRuns, renameArgs, resetArgs, splitRemote, stashArgs, stashRunArgs } from '../hooks/menu'
 import type { MenuItem } from '../hooks/menu'
 
 const ids = (items: { id: string }[]) => items.map(i => i.id)
@@ -186,4 +186,24 @@ test('GG-26 a remote branch with no local one still tracks it as a new branch', 
 test('GG-26 a double click on a remote branch whose local one exists checks that one out', async () => {
   expect(checkoutArgs({ kind: 'remote', label: 'origin/feat', remotes: [] }, ['origin'], ['feat'])).toEqual(['checkout', 'feat'])
   expect(checkoutArgs({ kind: 'remote', label: 'origin/new', remotes: [] }, ['origin'], ['feat'])).toEqual(['switch', '--track', 'origin/new'])
+})
+
+test('GG-27 a branch only behind its remote is a checkout choice: its local branch, how far behind, and the checkout & pull', () => {
+  const graph = { locals: ['main', 'feat'], tracks: { feat: { ahead: 0, behind: 2 } } }
+  const remote = checkoutChoice({ kind: 'remote', label: 'origin/feat', remotes: [] }, ['origin'], graph)
+  expect(remote).toMatchObject({ local: 'feat', behind: 2, upstream: 'origin/feat' })
+  expect(remote?.pull.runs).toEqual([['checkout', 'feat'], ['pull', '--ff-only', 'origin', 'feat']])
+  const local = checkoutChoice({ kind: 'branch', label: 'feat', remotes: ['origin'], behind: 1 }, ['origin'])
+  expect(local).toMatchObject({ local: 'feat', behind: 1, upstream: 'its upstream' })
+  expect(local?.pull.runs).toEqual([['checkout', 'feat'], ['pull', '--ff-only']])
+})
+
+test('GG-27 no checkout choice in step, diverged, without a local branch, or for the checked-out branch and tags', () => {
+  const remote: Badge = { kind: 'remote', label: 'origin/feat', remotes: [] }
+  expect(checkoutChoice(remote, ['origin'], { locals: ['feat'], tracks: {} })).toBeNull()
+  expect(checkoutChoice(remote, ['origin'], { locals: ['feat'], tracks: { feat: { ahead: 1, behind: 2 } } })).toBeNull()
+  expect(checkoutChoice(remote, ['origin'], { locals: [], tracks: { feat: { ahead: 0, behind: 2 } } })).toBeNull()
+  expect(checkoutChoice({ kind: 'branch', label: 'feat', remotes: ['origin'], ahead: 1, behind: 1 }, ['origin'])).toBeNull()
+  expect(checkoutChoice({ kind: 'head', label: 'main', remotes: ['origin'], behind: 1 }, ['origin'])).toBeNull()
+  expect(checkoutChoice({ kind: 'tag', label: 'v1', remotes: [] }, ['origin'])).toBeNull()
 })

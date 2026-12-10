@@ -4,6 +4,12 @@ Mudanças do Git Graph (`gitgraph`) por versão, no formato [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [1.10.2] - 2026-12-10
+
+### Corrigido
+
+- Duplo clique numa branch remota (`origin/feat`) cuja local existe e está atrás dela: fazia só o checkout da local, sem oferecer trazer os commits. Agora pergunta, como o Git Graph do VS Code: **Checkout the existing branch** ou **Checkout the existing branch & pull changes** (`git pull --ff-only`). Vale também para o duplo clique numa branch local atrás do upstream.
+
 ## [1.10.1] - 2026-12-04
 
 ### Alterado
