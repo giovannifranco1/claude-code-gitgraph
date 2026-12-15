@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { FlowConfig, FlowConflict } from '../types'
-import { defaultTagMessage, finishArgs, finishSteps, unmergedArgs, flowArgs, flowCliOf, flowMenuFor, mainOf, nextVersion, parseFlowConfig, resumeArgs, resumeStep, topicOf, updateLabel } from '../hooks/flow'
+import { baseSyncArgs, defaultTagMessage, finishArgs, finishBases, finishSteps, syncSteps, unmergedArgs, flowArgs, flowCliOf, flowMenuFor, mainOf, nextVersion, parseFlowConfig, resumeArgs, resumeStep, topicOf, updateLabel } from '../hooks/flow'
 
 // What `git config --get-regexp ^gitflow\.` prints after `git flow init -d` (git-flow-next 1.1).
 const NEXT_CONFIG = `gitflow.version 1.0
@@ -153,6 +153,31 @@ test('GF-05 a hotfix with a release open goes into the release, not develop: the
   // a release finishing does not merge into another release
   const release = { kind: 'release', name: '1.2.0', branch: 'release/1.2.0' } as const
   expect(argsOf(finishSteps(release, config(), ON, null, { ...HERE, unmerged: ['release/1.2.0'] }))[1]).toEqual(['checkout', 'develop'])
+})
+
+test('GF-05 a finish brings up to date the bases it merges into: its parent, and develop or the open release a hotfix goes on to', async () => {
+  const feature = { kind: 'feature', name: 'x', branch: 'feature/x' } as const
+  const hotfix = { kind: 'hotfix', name: '1.0.2', branch: 'hotfix/1.0.2' } as const
+  expect(finishBases(feature, config(), [])).toEqual(['develop'])
+  expect(finishBases(hotfix, config(), [])).toEqual(['main', 'develop'])
+  expect(finishBases(hotfix, config(), ['release/1.1.0'])).toEqual(['main', 'release/1.1.0'])
+  // counted from the remote copy to the base: parseCount reads what only the base has as ahead
+  expect(baseSyncArgs('origin', 'develop')).toEqual(['rev-list', '--left-right', '--count', 'refs/remotes/origin/develop...refs/heads/develop'])
+})
+
+test('GF-05 before a finish, a base behind its remote is fast-forwarded to it; one diverged stops the finish', async () => {
+  // develop behind origin: fetched into from its remote copy, as it is not checked out; main up to date or ahead: left alone
+  expect(syncSteps('origin', [{ name: 'main', ahead: 2, behind: 0 }, { name: 'develop', ahead: 0, behind: 3 }], 'feature/x')).toEqual([
+    { args: ['fetch', '.', 'refs/remotes/origin/develop:refs/heads/develop'], failed: 'Bringing develop up to origin failed' },
+  ])
+  // the checked-out base goes forward through a merge that only fast-forwards
+  expect(syncSteps('origin', [{ name: 'main', ahead: 0, behind: 1 }, { name: 'develop', ahead: 0, behind: 3 }], 'main')).toEqual([
+    { args: ['merge', '--ff-only', 'origin/main'], failed: 'Bringing main up to origin failed' },
+    { args: ['fetch', '.', 'refs/remotes/origin/develop:refs/heads/develop'], failed: 'Bringing develop up to origin failed' },
+  ])
+  expect(syncSteps('origin', [{ name: 'develop', ahead: 0, behind: 0 }], 'feature/x')).toEqual([])
+  // commits on both sides: no finish onto a base the push would be refused for
+  expect(syncSteps('origin', [{ name: 'develop', ahead: 1, behind: 2 }], 'feature/x')).toBe('develop and origin/develop have diverged: pull develop first')
 })
 
 test('GF-04 update names the branch; the label follows the strategy', async () => {

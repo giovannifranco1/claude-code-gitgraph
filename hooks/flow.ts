@@ -1,5 +1,6 @@
-import type { FlowBase, FlowCli, FlowConfig, FlowConflict, FlowKind, FlowOptions, FlowStep, FlowTopic, FlowType } from '../types'
+import type { FlowBase, FlowCli, FlowConfig, FlowConflict, FlowKind, FlowOptions, FlowStep, FlowTopic, FlowType, Track } from '../types'
 import type { MenuItem } from './menu'
+import { compareRuns } from './compare'
 
 // The base branches a merge goes into: git flow's, else the usual names (as `git flow init` offers).
 const DEFAULT_BASES = ['main', 'master', 'develop', 'dev']
@@ -121,6 +122,44 @@ export type FinishHere = { unmerged: string[]; isOnRemote: boolean; canPush: boo
 // The query for those branches: the local ones git has not merged into `parent`.
 export const unmergedArgs = (parent: string) => ['for-each-ref', '--format=%(refname:short)', `--no-merged=refs/heads/${parent}`, 'refs/heads']
 
+// The bases a finish merges the branch into after its parent: those following the parent
+// (develop follows main), or, for a hotfix while a release is open, that release instead.
+function finishTargets(topic: FlowTopic, config: FlowConfig, unmerged: string[]) {
+  const parent = typeOf(config, topic.kind)?.parent ?? ''
+  const followers = config.bases.filter(b => b.parent === parent && b.isAutoUpdate).map(b => b.name)
+  const release = typeOf(config, 'release')
+  const open = topic.kind === 'hotfix' && release ? unmerged.find(b => b.startsWith(release.prefix) && b.length > release.prefix.length) : undefined
+  return { parent, followers, targets: followers.length && open ? [open] : followers }
+}
+
+// Every branch a finish merges into: its parent first.
+export function finishBases(topic: FlowTopic, config: FlowConfig, unmerged: string[]): string[] {
+  const { parent, targets } = finishTargets(topic, config, unmerged)
+  return [parent, ...targets]
+}
+
+// A base against its copy on the remote: the commits only it has (ahead), only the remote (behind),
+// as a comparison from the remote copy to the base counts them (parseCount).
+export type BaseSync = Track & { name: string }
+export const baseSyncArgs = (remote: string, base: string) => compareRuns(`refs/remotes/${remote}/${base}`, `refs/heads/${base}`).count
+
+// Before a finish, each base the remote has moved on from is fast-forwarded to it: git flow
+// merges into the local branch, and the push of a stale one is refused. The checked-out one
+// through a merge that only fast-forwards, the others from their fetched remote copy (no
+// network: the fetch before is what reached the remote). A base with commits on both
+// sides stops the finish (the message): pulling it is the dev's call.
+export function syncSteps(remote: string, syncs: BaseSync[], head: string): FlowStep[] | string {
+  const diverged = syncs.filter(s => s.ahead > 0 && s.behind > 0).map(s => s.name)
+  if (diverged.length) return `${diverged.map(b => `${b} and ${remote}/${b}`).join(', ')} have diverged: pull ${diverged.join(', ')} first`
+  const failed = (b: string) => `Bringing ${b} up to ${remote} failed`
+  const behind = syncs.filter(s => s.behind > 0).map(s => s.name)
+  const others = behind.filter(b => b !== head)
+  return [
+    ...(behind.includes(head) ? [{ args: ['merge', '--ff-only', `${remote}/${head}`], failed: failed(head) }] : []),
+    ...(others.length ? [{ args: ['fetch', '.', ...others.map(b => `refs/remotes/${remote}/${b}:refs/heads/${b}`)], failed: failed(others.join(', ')) }] : []),
+  ]
+}
+
 // A finish, as classic git flow does it. The branch goes into its type's parent, through git
 // flow (with the tag); where bases follow that parent (develop follows main), the branch itself
 // is merged into them too, as `Merge branch 'hotfix/x' into develop`, where git-flow-next would
@@ -129,11 +168,7 @@ export const unmergedArgs = (parent: string) => ['for-each-ref', '--format=%(ref
 // autoupdate off, keeping the branch for those merges; the branch is deleted (here and on the
 // remote) after the push, unless kept. With no base following (a feature), git flow alone.
 export function finishSteps(topic: FlowTopic, config: FlowConfig, opts: FlowOptions, tagMessage: string | null, here: FinishHere): FlowStep[] {
-  const parent = typeOf(config, topic.kind)?.parent ?? ''
-  const followers = config.bases.filter(b => b.parent === parent && b.isAutoUpdate).map(b => b.name)
-  const release = typeOf(config, 'release')
-  const open = topic.kind === 'hotfix' && release ? here.unmerged.find(b => b.startsWith(release.prefix) && b.length > release.prefix.length) : undefined
-  const targets = followers.length && open ? [open] : followers
+  const { parent, followers, targets } = finishTargets(topic, config, here.unmerged)
   const off = followers.flatMap(b => ['-c', `gitflow.branch.${b}.autoupdate=false`])
   const push: FlowStep[] = here.canPush
     ? [{ args: ['push', '--follow-tags', config.remote, parent, ...targets], isNetwork: true, failed: `Finished ${topic.branch}, but the push to ${config.remote} failed` }]
