@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { cleanMessage, commitPrompt, commitRuns, contextArgs, MAX_DIFF, newFiles } from '../hooks/commit'
+import { cleanMessage, commitPrompt, commitRuns, committable, contextArgs, isSettingsFile, MAX_DIFF, newFiles } from '../hooks/commit'
 
 test('CM-02 a commit takes the chosen files only, new, deleted and renamed ones too', async () => {
   const files = [
@@ -36,4 +36,19 @@ test('CM-01 the reply is cleaned to its one message line', async () => {
   expect(cleanMessage('"fix(pane): close on Escape"')).toBe('fix(pane): close on Escape')
   expect(cleanMessage('Commit message: chore: bump\n\nBecause.')).toBe('chore: bump')
   expect(cleanMessage('  \n ')).toBe('')
+})
+
+test('CM-03 a Claude Code settings file is not the pane\'s to commit: the engine refuses it in any git run', async () => {
+  expect(isSettingsFile('.claude/settings.json')).toBe(true)
+  expect(isSettingsFile('.claude/settings.local.json')).toBe(true)
+  expect(isSettingsFile('apps/web/.claude/settings.json')).toBe(true)
+  expect(isSettingsFile('settings.json')).toBe(false)
+  expect(isSettingsFile('.claude/skills/x/settings.json')).toBe(false)
+  expect(isSettingsFile('src/.claude/settings.json.bak')).toBe(false)
+  const files = [
+    { path: 'a.ts', code: 'M' as const, isStaged: false },
+    { path: '.claude/settings.json', code: 'A' as const, isStaged: false },
+    { path: 'b.json', from: '.claude/settings.local.json', code: 'R' as const, isStaged: true },
+  ]
+  expect(committable(files).map(f => f.path)).toEqual(['a.ts'])
 })

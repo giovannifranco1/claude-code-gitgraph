@@ -4,6 +4,13 @@ Mudanças do Git Graph (`gitgraph`) por versão, no formato [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [1.10.3] - 2026-12-11
+
+### Corrigido
+
+- Commit pelo painel num repositório com um arquivo de settings do Claude Code entre as mudanças (`.claude/settings.json` ou `.claude/settings.local.json`): a sugestão da mensagem falhava com `HooksError: … a Claude Code settings file is not for plugins…`, porque o Claude Code recusa qualquer comando de um plugin que cite esses arquivos. Agora eles aparecem na lista do commit, apagados e sem marcar, com a nota **commit it in a terminal**; o resto das mudanças é sugerido e commitado normalmente. Abrir o diff de um desses arquivos mostra a nota **see its diff in a terminal** em vez de uma tela vazia.
+- Finish do Git Flow com a develop (ou a main) local atrás do remoto: o merge ia para a branch desatualizada e o push era recusado (`non-fast-forward`). Agora o finish busca o remoto e avança antes, só em fast-forward, cada branch em que vai fazer merge; se ela divergiu do remoto (commits dos dois lados), o finish não roda e o aviso pede para dar pull nela primeiro.
+
 ## [1.10.2] - 2026-12-10
 
 ### Corrigido

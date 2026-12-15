@@ -2,8 +2,16 @@
 // is asked about them, the prompt, the reply's cleanup and the commit itself.
 import type { Change } from '../types'
 
+// A Claude Code settings file (`.claude/settings.json` or `settings.local.json`, in any folder):
+// the engine refuses any process a plugin runs that names one, so the pane never commits it.
+export const isSettingsFile = (path: string) => /(^|\/)\.claude\/settings(\.local)?\.json$/.test(path)
+
 // The paths a change touches: a renamed one, its old path too.
-const pathsOf = (files: Change[]) => files.flatMap(f => (f.from ? [f.path, f.from] : [f.path]))
+const pathsOf = (files: readonly Change[]) => files.flatMap(f => (f.from ? [f.path, f.from] : [f.path]))
+
+// A change the pane can commit: one touching no settings file, by its path or old path.
+export const isCommittable = (f: Change) => !isSettingsFile(f.path) && !(f.from && isSettingsFile(f.from))
+export const committable = <C extends Change>(files: readonly C[]) => files.filter(isCommittable)
 
 // What a suggestion reads of the chosen files: their stat and diff against HEAD, and the recent
 // subjects, whose style it follows.
