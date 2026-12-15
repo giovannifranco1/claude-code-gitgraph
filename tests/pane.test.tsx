@@ -43,6 +43,10 @@ type Fake = {
   conflictOn?: string
   // `for-each-ref --no-merged`: the local branches not in the finish's parent
   unmerged?: string
+  // `rev-list --left-right --count` from a base's remote copy to it (`<behind>\t<ahead>`), by base.
+  baseCounts?: Record<string, string>
+  // The file `git show --numstat` lists for feat's commit (`src/feat.ts` by default).
+  detailFile?: string
   isConflicted?: boolean
   // Each pane open's `closeOnEscape`, in order.
   opens?: (true | undefined)[]
@@ -190,8 +194,10 @@ function answer(fake: Fake, raw: readonly string[], cwd = '.') {
       return ok()
     case 'check-ignore':
       return fake.notIgnored ? { ...ok(), exitCode: 1 } : ok()
-    case 'rev-list':
-      return ok('0\t2\n')
+    case 'rev-list': {
+      const base = /^refs\/remotes\/[^/]+\/(.+)\.\.\.refs\/heads\//.exec(rest[2] ?? '')?.[1]
+      return ok(base === undefined ? '0\t2\n' : (fake.baseCounts?.[base] ?? '0\t0\n'))
+    }
     case 'diff':
       return rest[0] === '--numstat' ? ok('4\t2\tsrc/feat.ts\n') : ok('')
     case 'stash':
@@ -203,7 +209,7 @@ function answer(fake: Fake, raw: readonly string[], cwd = '.') {
     case 'show':
       // a file's diff (no commit header)
       if (rest[0] === '--format=') return ok('diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old line\n+new line\n')
-      return ok([B, 'Bia', 'bia@x.io', '1699980000', 'Work on feat\n\nDetails here\n'].join(US) + RS + '\n\n3\t1\tsrc/feat.ts\n')
+      return ok([B, 'Bia', 'bia@x.io', '1699980000', 'Work on feat\n\nDetails here\n'].join(US) + RS + `\n\n3\t1\t${fake.detailFile ?? 'src/feat.ts'}\n`)
     case 'fetch':
       return fake.failFetch ? fail('fatal: unable to access remote') : ok()
     case 'push':
@@ -596,6 +602,17 @@ test('DF-01 a commit file opens its diff on a screen of its own; back keeps the 
   await ui.unmount()
 })
 
+test('DF-01 a Claude Code settings file opens no git diff (the engine refuses it): the screen says to see it in a terminal', async ($, on) => {
+  const fake = newFake({ detailFile: '.claude/settings.json' })
+  await setup($, on, fake)
+  const ui = await $.ui.mount(pane('terminal'))
+  await ui.press({ key: B })
+  await ui.press({ key: 'file:.claude/settings.json' })
+  expect(fake.calls.some(c => c.includes('.claude/settings.json'))).toBe(false)
+  expect(await ui.find({ type: 'Text', text: /Claude Code settings file: see its diff in a terminal/ })).toBeDefined()
+  await ui.unmount()
+})
+
 test('DF-01 a stash file diffs against its base, then as a file new in the stash', async ($, on) => {
   const fake = newFake({ stashes: STASHES })
   await setup($, on, fake)
@@ -954,6 +971,31 @@ test('CM-01 without a suggestion there is nothing to commit, only to ask again',
   await ui.press({ key: 'commit-run' })
   expect(fake.calls.some(c => c[1] === 'commit')).toBe(false)
   expect(toasts.at(-1)).toMatch(/suggest again/)
+  await ui.unmount()
+})
+
+test('CM-03 a Claude Code settings file is listed but never picked: no git run names it, the rest commits', async ($, on) => {
+  const asked: string[] = []
+  on('model.complete', (_, e) => {
+    asked.push(e.prompt)
+    return { value: { isAnswered: true, text: 'chore: add the skill', usage: {} } } as never
+  })
+  const statusLines = ['? .agents/', '? .claude/settings.json', '? .claude/skills/x/', ''].join('\n')
+  const fake = newFake({ statusLines })
+  await setup($, on, fake)
+  const ui = await $.ui.mount(pane('terminal'))
+  await ui.press({ key: 'uncommitted' })
+  await ui.press({ key: 'uncommitted-commit' })
+  // shown, with why, and left out of all
+  expect(await ui.find({ type: 'Text', text: /\.claude\/settings\.json.*commit it in a terminal/ })).toBeDefined()
+  expect((await ui.find({ type: 'Button', key: 'commit-all' }))?.text).toMatch(/☑ Stage all changes \(2\)/)
+  await ui.press({ key: 'commit-all' })
+  await ui.press({ key: 'commit-all' })
+  await ui.press({ key: 'commit-next' })
+  expect(asked).toHaveLength(1)
+  await ui.press({ key: 'commit-run' })
+  expect(callOf(fake, ['commit', '-m', 'chore: add the skill', '--', '.agents/', '.claude/skills/x/'])).toBeGreaterThan(-1)
+  expect(fake.calls.some(c => c.includes('.claude/settings.json'))).toBe(false)
   await ui.unmount()
 })
 
@@ -1774,6 +1816,36 @@ test('GF-05 finish follows the switches, then pushes the parent with the tags', 
   expect(callOf(fake, finish)).toBeGreaterThan(-1)
   expect(envOf(fake, finish)).toEqual(GIT_ENV)
   expect(callOf(fake, ['push', '--follow-tags', 'origin', 'develop'])).toBeGreaterThan(callOf(fake, finish))
+  await ui.unmount()
+})
+
+test('GF-05 a finish first fetches and fast-forwards the parent the remote moved on; a diverged one stops it', async ($, on) => {
+  const toasts: string[] = []
+  const fake = newFake({ branch: 'feature/login', baseCounts: { develop: '2\t0\n' } })
+  await setup($, on, fake, [], toasts)
+  const ui = await $.ui.mount(pane('terminal'))
+  await ui.press({ key: 'flow-open' })
+  await ui.press({ key: 'flow-finish' })
+  await ui.press({ key: 'flow-finish-run' })
+  const finish = ['flow', 'feature', 'finish', 'login', '--no-ff', '--keep']
+  const fetch = callOf(fake, ['fetch', 'origin'])
+  const forward = callOf(fake, ['fetch', '.', 'refs/remotes/origin/develop:refs/heads/develop'])
+  expect(callOf(fake, ['rev-list', '--left-right', '--count', 'refs/remotes/origin/develop...refs/heads/develop'])).toBeGreaterThan(fetch)
+  expect(forward).toBeGreaterThan(fetch)
+  expect(callOf(fake, finish)).toBeGreaterThan(forward)
+  await ui.unmount()
+})
+
+test('GF-05 a finish onto a parent diverged from its remote does not run: the toast says to pull it', async ($, on) => {
+  const toasts: string[] = []
+  const fake = newFake({ branch: 'feature/login', baseCounts: { develop: '1\t2\n' } })
+  await setup($, on, fake, [], toasts)
+  const ui = await $.ui.mount(pane('terminal'))
+  await ui.press({ key: 'flow-open' })
+  await ui.press({ key: 'flow-finish' })
+  await ui.press({ key: 'flow-finish-run' })
+  expect(flowCalls(fake).some(c => c.includes('finish'))).toBe(false)
+  expect(toasts.at(-1)).toBe('develop and origin/develop have diverged: pull develop first')
   await ui.unmount()
 })
 

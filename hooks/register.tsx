@@ -15,9 +15,9 @@ import { absTime, fitGraph, HASH_W, relTime, short, truncate, truncateMiddle, wr
 import { layout, NODES } from './lanes'
 import { clampTop, findCommit, isHashQuery, topOf, visibleRange, widestIn, windowAt, wrapRows } from './virtual'
 import { conflictedFiles, deadOf, detailArgs, detailOf, isPseudoRow, isStashRow, localsOf, LOG_FORMAT, mergedArgs, parseChanges, parseMerged, parseNumstat, parseStashes, parseTracks, REFS_ARGS, REMOTE_ARGS, STASH_ARGS, TRACK_ARGS, parseLog, parseStatus, parseSync, remotesOf, UNCOMMITTED, withStashes, withUncommitted } from './log'
-import { basesOf, defaultTagMessage, finishSteps, mainOf, unmergedArgs, flowArgs, flowCliOf, nextVersion, parseFlowConfig, resumeStep, topicFor, topicOf, typeOf } from './flow'
+import { basesOf, baseSyncArgs, defaultTagMessage, finishBases, finishSteps, syncSteps, mainOf, unmergedArgs, flowArgs, flowCliOf, nextVersion, parseFlowConfig, resumeStep, topicFor, topicOf, typeOf } from './flow'
 import { BRANCH_REFS_ARGS, branchNamesOf, DEFAULT_FORM, initArgs, initFormError, initFormFor, staleBaseArgs, trimForm } from './flowinit'
-import { cleanMessage, COMMIT_SYSTEM, commitPrompt, commitRuns, contextArgs, newFiles } from './commit'
+import { cleanMessage, COMMIT_SYSTEM, commitPrompt, commitRuns, committable, contextArgs, isCommittable, isSettingsFile, newFiles } from './commit'
 import { checkoutArgs, type CheckoutChoice, checkoutChoice, defaultPushRemotes, deleteBranchSteps, type MenuItem, menuFor, menuGroups, pushRuns, renameArgs, type ResetMode, resetArgs, stashArgs, STASH_DONE, stashRunArgs, type StashVerb } from './menu'
 import { drawPill, type PillProps, type PillSegment, shade } from './pilldraw'
 import { BRANCH_ARGS, FIND_ARGS, UPSTREAM_ARGS, parseBranch, parseUpstream, parseRepos, pickActive, branchColumn, repoLabel } from './repos'
@@ -151,8 +151,12 @@ let ownScroll: { top: number; maxTop: number } | null = null
 const firstLine = (text: string) => text.split('\n').find(l => l.trim() !== '') ?? 'unknown error'
 
 // Runs git in a repo. Network commands may wait on a remote: a longer timeout.
+// The engine refuses (throws on) any run naming a Claude Code settings file: such a run fails
+// here instead, as git would, so every caller reports it as a failure.
 const gitIn = ($: EngineInterface, cwd: string, args: string[], isNetwork = false) =>
-  $.process.run(['git', ...args], { cwd, timeoutMs: isNetwork ? NETWORK_TIMEOUT_MS : GIT_TIMEOUT_MS, env: GIT_ENV })
+  args.some(isSettingsFile)
+    ? Promise.resolve({ exitCode: 1, stdout: '', stderr: 'a Claude Code settings file: run this git in a terminal', isStdoutTruncated: false, isStderrTruncated: false })
+    : $.process.run(['git', ...args], { cwd, timeoutMs: isNetwork ? NETWORK_TIMEOUT_MS : GIT_TIMEOUT_MS, env: GIT_ENV })
 
 // A text file's content; null when it is not there or cannot be read.
 const readTextFile = ($: EngineInterface, path: string): Promise<string | null> => $.fs.read(path).then(t => (typeof t === 'string' ? t : null), () => null)
@@ -389,11 +393,14 @@ async function resetChanges($: EngineInterface, mode: ResetMode): Promise<void> 
   await runAction($, resetArgs(mode), mode === 'hard' ? 'Discarded the changes' : 'Unstaged the changes')
 }
 
-// Commits every uncommitted change with the message as reviewed; an empty one commits nothing.
-// The uncommitted changes picked for the commit, as the graph last read them.
+// The uncommitted changes the commit form can pick: a settings file is never one.
+const committablePaths = async ($: EngineInterface) => committable((await readGraph($)).changes ?? []).map(c => c.path)
+
+// The uncommitted changes picked for the commit, as the graph last read them. The one guard of
+// the paths every git run of the commit names: a settings file never gets through.
 async function pickedChanges($: EngineInterface): Promise<Change[]> {
   const [graph, view] = await Promise.all([readGraph($), read($, viewState)])
-  return (graph.changes ?? []).filter(c => view.commitFiles.includes(c.path))
+  return committable(graph.changes ?? []).filter(c => view.commitFiles.includes(c.path))
 }
 
 // Commits the picked files alone with the message shown; none, or no message, commits nothing.
@@ -420,7 +427,7 @@ async function commitNext($: EngineInterface): Promise<void> {
 
 // Picks a file, or (none given) every file or none: all of them on unless they all are.
 async function pickFile($: EngineInterface, path?: string): Promise<void> {
-  const all = ((await readGraph($)).changes ?? []).map(c => c.path)
+  const all = await committablePaths($)
   await setView($, v => {
     if (path === undefined) return { ...v, commitFiles: v.commitFiles.length === all.length ? [] : all }
     const files = v.commitFiles.includes(path) ? v.commitFiles.filter(p => p !== path) : [...v.commitFiles, path]
@@ -582,17 +589,25 @@ const stepsWork = ($: EngineInterface, steps: FlowStep[], flowEnv: string[] = []
 
 // Runs a git flow action's steps, stopping at the first that fails. When the stop left
 // unmerged files, the step's conflict is kept to continue or abort, with the steps after it to
-// run once it goes on; any other outcome clears it.
-async function runFlow($: EngineInterface, steps: FlowStep[], done: string, label: string): Promise<void> {
+// run once it goes on; any other outcome clears it. `before`, run under the same spinner, gives
+// the steps to run first, or why none run.
+async function runFlow($: EngineInterface, steps: FlowStep[], done: string, label: string, before?: () => Promise<FlowStep[] | string>): Promise<void> {
   // git flow gets the remote the pane pushes to: where the repo sets none and has no
   // origin, git-flow-next would look for an origin that is not there.
   const remote = (await readFlowConfig($))?.remote ?? 'origin'
   const flowEnv = ['-c', `core.hooksPath=${$.plugin.root}/${NO_HOOKS}`, '-c', `gitflow.origin=${remote}`]
   let at = -1
-  const failures = await withRunning($, label, done, stepsWork($, steps, flowEnv, i => (at = i)))
+  let all = steps
+  const work = async () => {
+    const first = before ? await before() : []
+    if (typeof first === 'string') return [first]
+    all = [...first, ...steps]
+    return stepsWork($, all, flowEnv, i => (at = i))()
+  }
+  const failures = await withRunning($, label, done, work)
   if (failures === null) return
-  const step = steps[at]
-  const stopped: FlowConflict | null = failures.length > 0 && step?.stops && (await readGraph($)).conflicts > 0 ? { ...step.stops, then: steps.slice(at + 1) } : null
+  const step = all[at]
+  const stopped: FlowConflict | null = failures.length > 0 && step?.stops && (await readGraph($)).conflicts > 0 ? { ...step.stops, then: all.slice(at + 1) } : null
   await setFlow($, f => ({ ...f, ...FLOW_CLOSED, conflict: stopped }))
   await loadFlow($)
 }
@@ -640,7 +655,19 @@ async function finishTopic($: EngineInterface, topic: FlowTopic): Promise<void> 
   const open = unmerged.exitCode === 0 ? unmerged.stdout.split('\n').filter(Boolean) : []
   const steps = finishSteps(topic, config, opts, tagMessage, { unmerged: open, isOnRemote: onRemote.exitCode === 0, canPush })
   const pushed = canPush ? `, pushed to ${config.remote}` : opts.isPush ? ` (no remote ${config.remote} to push to)` : ''
-  await runFlow($, steps, `Finished ${topic.branch}${pushed} ✓`, `Finishing ${topic.branch}…`)
+  const sync = graph.remotes.includes(config.remote) ? () => syncBases($, config.remote, finishBases(topic, config, open), graph.branch) : undefined
+  await runFlow($, steps, `Finished ${topic.branch}${pushed} ✓`, `Finishing ${topic.branch}…`, sync)
+}
+
+// The bases a finish merges into, brought up to the remote first (see syncSteps). Offline, the
+// fetch fails and they are weighed against what was fetched last; one the remote lacks, skipped.
+async function syncBases($: EngineInterface, remote: string, bases: string[], head: string): Promise<FlowStep[] | string> {
+  await git($, ['fetch', remote], true)
+  const syncs = await Promise.all(bases.map(async name => {
+    const out = await git($, baseSyncArgs(remote, name))
+    return out.exitCode === 0 ? [{ name, ...parseCount(out.stdout) }] : []
+  }))
+  return syncSteps(remote, syncs.flat(), head)
 }
 
 async function updateTopic($: EngineInterface, topic: FlowTopic): Promise<void> {
@@ -734,6 +761,11 @@ async function askClaudeToResolve($: EngineInterface, from?: string): Promise<vo
 async function openDiff($: EngineInterface, source: DiffSource, path: string): Promise<void> {
   // A comparison's file goes back to the comparison, any other to the graph.
   await setView($, (v): View => ({ ...v, ...CLOSED, screen: 'diff', diff: { source, path, back: source.kind === 'range' ? 'compare' : 'graph' } }))
+  // The engine refuses any git run that names a Claude Code settings file: none is tried.
+  if (isSettingsFile(path)) {
+    await update($, diffState, () => ({ key: diffKey(source, path), lines: [{ kind: 'note', text: 'Claude Code settings file: see its diff in a terminal' }], hidden: 0 }))
+    return
+  }
   const outs = await Promise.all(diffRuns(source, path).map(args => git($, args)))
   const stdout = outs.find(o => o.exitCode === 0 && o.stdout.trim())?.stdout ?? ''
   // Another file opened meanwhile: its own run fills the screen.
@@ -1962,7 +1994,7 @@ async function openUncommittedForm($: EngineInterface, form: View['uncommittedFo
   // The commit lists the changes as they are now (the graph's may predate them, or this code),
   // every one picked to start with.
   if (form === 'commit') await readChanges($)
-  const all = ((await readGraph($)).changes ?? []).map(c => c.path)
+  const all = await committablePaths($)
   await setView($, v => ({ ...v, uncommittedForm: form, commitDraft: '', commitStep: 'files', commitFiles: all }))
 }
 
@@ -2056,31 +2088,33 @@ function commitFilesForm($: EngineInterface, ctx: Ctx): Omit<Dialog, 'color'> {
   const { els: { Button, Text }, view, graph } = ctx
   const changes = graph.changes ?? []
   const box = (isOn: boolean) => (isOn ? '☑' : '☐')
-  const isAll = changes.length > 0 && view.commitFiles.length === changes.length
+  const pickable = committable(changes)
+  const isAll = pickable.length > 0 && view.commitFiles.length === pickable.length
   const shown = changes.slice(0, COMMIT_FILES)
   const rows: RenderChildren[] = [
     line(
       ctx,
       <Button key="commit-all" plain onPress={() => pickFile($)}>
-        {`${box(isAll)} Stage all changes (${changes.length})`}
+        {`${box(isAll)} Stage all changes (${pickable.length})`}
       </Button>,
     ),
     blank(ctx),
-    ...shown.map((c, i) =>
-      line(
-        ctx,
-        <Button key={`commit-file-${i}`} plain dimColor={!view.commitFiles.includes(c.path)} onPress={() => pickFile($, c.path)}>
-          {`${box(view.commitFiles.includes(c.path))} ${c.code}  ${c.from ? `${c.from} → ` : ''}${c.path}`}
-        </Button>,
-        0,
-        undefined,
-        `commit-file-row-${i}`,
-      ),
-    ),
+    ...shown.map((c, i) => {
+      const label = `${c.code}  ${c.from ? `${c.from} → ` : ''}${c.path}`
+      const isOn = view.commitFiles.includes(c.path)
+      const row = isCommittable(c) ? (
+        <Button key={`commit-file-${i}`} plain dimColor={!isOn} onPress={() => pickFile($, c.path)}>
+          {`${box(isOn)} ${label}`}
+        </Button>
+      ) : (
+        <Text color={MUTED}>{`${box(false)} ${label}  · Claude Code settings: commit it in a terminal`}</Text>
+      )
+      return line(ctx, row, 0, undefined, `commit-file-row-${i}`)
+    }),
     ...(changes.length > shown.length ? [line(ctx, <Text color={MUTED}>{`… and ${changes.length - shown.length} more`}</Text>)] : []),
   ]
   return {
-    title: `Commit changes · ${view.commitFiles.length} of ${changes.length} files`,
+    title: `Commit changes · ${view.commitFiles.length} of ${pickable.length} files`,
     width: COMMIT_DIALOG_W,
     rows,
     actions: line(
