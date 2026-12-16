@@ -4,6 +4,12 @@ Mudanças do Git Graph (`gitgraph`) por versão, no formato [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [1.10.4] - 2026-12-16
+
+### Corrigido
+
+- Finish do Git Flow travado para sempre com `a merge is already in progress for branch '…'. Use --continue or --abort`, sem nenhum merge em andamento no git. Um finish que falha sem conflito (um checkout recusado, por exemplo) faz o git-flow-next deixar para trás o arquivo de estado dele (`gitflow/state/merge.json`, no git dir do repositório ou da worktree). A partir daí ele recusa todo finish, de qualquer branch, e o `--continue` e o `--abort` dele também falham. Agora, quando um finish é recusado assim e o git não tem merge em andamento, o painel mostra **git flow still holds a finish of …** com **Clear** (dois toques), que apaga só esse arquivo, e o finish seguinte roda normalmente.
+
 ## [1.10.3] - 2026-12-11
 
 ### Corrigido

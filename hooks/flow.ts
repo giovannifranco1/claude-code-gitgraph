@@ -203,6 +203,13 @@ export function resumeStep(conflict: FlowConflict, flag: '--continue' | '--abort
   return { args: resumeArgs(conflict, flag), config: conflict.config, isFlow: conflict.op === 'finish' || conflict.into !== undefined, ...(flag === '--continue' && { stops }) }
 }
 
+// git-flow-next keeps a finish's state in this file of the git dir (the worktree's own) until the
+// finish is done; one that failed without a conflict (a checkout refused) leaves it, and from then
+// on it refuses every finish, naming that branch, while its --continue and --abort both fail, with
+// no merge in git to go on with or abort. The branch a refusal names; none for another failure.
+export const FLOW_STATE_ARGS = ['rev-parse', '--path-format=absolute', '--git-path', 'gitflow/state/merge.json']
+export const staleFinishOf = (message: string) => /a merge is already in progress for branch '([^']+)'/.exec(message)?.[1]
+
 // The git flow items a work branch's menu leads with; none for other branches.
 export function flowMenuFor(branch: string, config: FlowConfig | null): MenuItem[] {
   const topic = config && topicOf(branch, config)
