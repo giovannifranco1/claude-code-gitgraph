@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import type { FlowView, View } from '../types'
 import { dismissModal, hasModal } from '../hooks/dismiss'
 
-const FLOW: FlowView = { starting: null, finishing: null, opts: { isNoFf: false, isPush: false, isKeep: false }, tagMessage: null, conflict: null, init: null, confirming: null, isMenuOpen: false }
+const FLOW: FlowView = { starting: null, finishing: null, opts: { isNoFf: false, isPush: false, isKeep: false }, tagMessage: null, conflict: null, stale: null, init: null, confirming: null, isMenuOpen: false }
 const VIEW: View = { scope: 'all', limit: 200, selected: null, confirm: null, menu: null, isRenaming: false, isChoosingCheckout: false, isDeleting: false, isForce: false, isDeletingRemote: false, push: null, running: null, screen: 'graph', configScope: 'local', editingRemote: null, isAddingRemote: false, remoteDraft: '', scrollTo: null, isSearching: false, search: '', commitDraft: '', isSuggesting: false, uncommittedForm: null, diff: null, compare: null, compareMark: null, worktreeSelected: null, worktreeRemoving: null, worktreeRunning: null, worktreeForm: null, commitStep: 'files', commitFiles: [], refresh: 'idle', isOpen: true, flow: FLOW, isActionsOpen: false, notice: null }
 const MENU: View['menu'] = { hash: 'aaaaaaa1', badge: { kind: 'branch', label: 'feat', remotes: [] } }
 

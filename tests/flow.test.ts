@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { FlowConfig, FlowConflict } from '../types'
-import { baseSyncArgs, defaultTagMessage, finishArgs, finishBases, finishSteps, syncSteps, unmergedArgs, flowArgs, flowCliOf, flowMenuFor, mainOf, nextVersion, parseFlowConfig, resumeArgs, resumeStep, topicOf, updateLabel } from '../hooks/flow'
+import { baseSyncArgs, defaultTagMessage, finishArgs, finishBases, finishSteps, syncSteps, unmergedArgs, flowArgs, flowCliOf, flowMenuFor, mainOf, nextVersion, parseFlowConfig, resumeArgs, resumeStep, staleFinishOf, topicOf, updateLabel } from '../hooks/flow'
 
 // What `git config --get-regexp ^gitflow\.` prints after `git flow init -d` (git-flow-next 1.1).
 const NEXT_CONFIG = `gitflow.version 1.0
@@ -200,6 +200,11 @@ test('GF-06 a stopped finish continues or aborts through git flow; a stopped upd
   expect(resumeStep(finish, '--abort').stops).toBeUndefined()
   expect(resumeStep({ op: 'merge', topic, into: 'develop' }, '--continue')).toMatchObject({ args: ['merge', '--continue'], isFlow: true })
   expect(resumeStep({ op: 'rebase', topic }, '--continue').isFlow).toBe(false)
+})
+
+test('GF-06 a finish refused for a merge git flow still holds names that branch; any other failure none', async () => {
+  expect(staleFinishOf("git flow feature finish failed: Error: a merge is already in progress for branch 'fix/termo-entidades'. Use --continue or --abort")).toBe('fix/termo-entidades')
+  expect(staleFinishOf('git flow feature finish failed: CONFLICT (content): Merge conflict in src/b.ts')).toBeUndefined()
 })
 
 test('GF-07 a work branch menu leads with finish and update of that branch; no publish (Push branch… does it)', async () => {

@@ -15,7 +15,7 @@ import { absTime, fitGraph, HASH_W, relTime, short, truncate, truncateMiddle, wr
 import { layout, NODES } from './lanes'
 import { clampTop, findCommit, isHashQuery, topOf, visibleRange, widestIn, windowAt, wrapRows } from './virtual'
 import { conflictedFiles, deadOf, detailArgs, detailOf, isPseudoRow, isStashRow, localsOf, LOG_FORMAT, mergedArgs, parseChanges, parseMerged, parseNumstat, parseStashes, parseTracks, REFS_ARGS, REMOTE_ARGS, STASH_ARGS, TRACK_ARGS, parseLog, parseStatus, parseSync, remotesOf, UNCOMMITTED, withStashes, withUncommitted } from './log'
-import { basesOf, baseSyncArgs, defaultTagMessage, finishBases, finishSteps, syncSteps, mainOf, unmergedArgs, flowArgs, flowCliOf, nextVersion, parseFlowConfig, resumeStep, topicFor, topicOf, typeOf } from './flow'
+import { basesOf, baseSyncArgs, defaultTagMessage, finishBases, finishSteps, syncSteps, mainOf, unmergedArgs, flowArgs, flowCliOf, FLOW_STATE_ARGS, nextVersion, parseFlowConfig, resumeStep, staleFinishOf, topicFor, topicOf, typeOf } from './flow'
 import { BRANCH_REFS_ARGS, branchNamesOf, DEFAULT_FORM, initArgs, initFormError, initFormFor, staleBaseArgs, trimForm } from './flowinit'
 import { cleanMessage, COMMIT_SYSTEM, commitPrompt, commitRuns, committable, contextArgs, isCommittable, isSettingsFile, newFiles } from './commit'
 import { checkoutArgs, type CheckoutChoice, checkoutChoice, defaultPushRemotes, deleteBranchSteps, type MenuItem, menuFor, menuGroups, pushRuns, renameArgs, type ResetMode, resetArgs, stashArgs, STASH_DONE, stashRunArgs, type StashVerb } from './menu'
@@ -94,7 +94,7 @@ const FLOW_DEFAULTS = 'main · develop · feature/ bugfix/ release/ hotfix/'
 const NO_HOOKS = 'nohooks'
 const NERD_FONT_CHECK = 'ls ~/Library/Fonts /Library/Fonts ~/.local/share/fonts ~/.fonts /usr/share/fonts 2>/dev/null | grep -qi nerd'
 
-const DEFAULT_FLOW: FlowView = { starting: null, finishing: null, opts: { isNoFf: true, isPush: true, isKeep: true }, tagMessage: null, conflict: null, init: null, confirming: null, isMenuOpen: false }
+const DEFAULT_FLOW: FlowView = { starting: null, finishing: null, opts: { isNoFf: true, isPush: true, isKeep: true }, tagMessage: null, conflict: null, stale: null, init: null, confirming: null, isMenuOpen: false }
 const EMPTY_GRAPH: Graph = { status: 'idle', rows: [], head: '', branch: '', conflicts: 0, remotes: [], hasMore: false }
 const DEFAULT_VIEW: View = { scope: 'all', limit: PAGE, selected: null, confirm: null, menu: null, isRenaming: false, isChoosingCheckout: false, isDeleting: false, isForce: false, isDeletingRemote: false, push: null, running: null, screen: 'graph', configScope: 'local', editingRemote: null, isAddingRemote: false, remoteDraft: '', scrollTo: null, isSearching: false, search: '', commitDraft: '', isSuggesting: false, uncommittedForm: null, diff: null, compare: null, compareMark: null, worktreeSelected: null, worktreeRemoving: null, worktreeRunning: null, worktreeForm: null, commitStep: 'files', commitFiles: [], refresh: 'idle', isOpen: false, flow: DEFAULT_FLOW, isActionsOpen: false, notice: null }
 
@@ -106,7 +106,7 @@ const graphState = atom({ plugin: 'gitgraph', key: 'graph' } as const, EMPTY_GRA
 const versionState = atom({ plugin: 'gitgraph', key: 'graphVersion' } as const, 0)
 // Tagged with the shape of View: a view an older version kept (without fields added
 // since) reads as absent after an update, instead of breaking the render.
-const viewState = atom({ plugin: 'gitgraph', key: 'view' } as const, DEFAULT_VIEW, { shape: 'view-17' })
+const viewState = atom({ plugin: 'gitgraph', key: 'view' } as const, DEFAULT_VIEW, { shape: 'view-18' })
 const detailState = atom({ plugin: 'gitgraph', key: 'detail' } as const, null as CommitDetail | null)
 const roundState = atom({ plugin: 'gitgraph', key: 'isRound' } as const, false)
 const nerdState = atom({ plugin: 'gitgraph', key: 'hasNerdFont' } as const, false)
@@ -200,7 +200,7 @@ async function togglePicker($: EngineInterface): Promise<void> {
 // Shows another repo: what was open belonged to the last one.
 async function showRepo($: EngineInterface): Promise<void> {
   const [view] = await Promise.all([
-    setView($, (v): View => ({ ...v, ...CLOSED, flow: { ...v.flow, ...FLOW_CLOSED, conflict: null }, selected: null, compareMark: null, limit: PAGE, scrollTo: null })),
+    setView($, (v): View => ({ ...v, ...CLOSED, flow: { ...v.flow, ...FLOW_CLOSED, conflict: null, stale: null }, selected: null, compareMark: null, limit: PAGE, scrollTo: null })),
     update($, detailState, () => null),
   ])
   await Promise.all([load($), loadFlow($), view.screen === 'settings' ? loadSettings($) : undefined])
@@ -608,8 +608,27 @@ async function runFlow($: EngineInterface, steps: FlowStep[], done: string, labe
   if (failures === null) return
   const step = all[at]
   const stopped: FlowConflict | null = failures.length > 0 && step?.stops && (await readGraph($)).conflicts > 0 ? { ...step.stops, then: all.slice(at + 1) } : null
-  await setFlow($, f => ({ ...f, ...FLOW_CLOSED, conflict: stopped }))
+  // a finish refused for one git flow still holds, with no merge in git to go on with (see staleFinishOf)
+  const held = stopped ? undefined : staleFinishOf(failures[0] ?? '')
+  const stale = held && (await git($, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'])).exitCode !== 0 ? held : null
+  await setFlow($, f => ({ ...f, ...FLOW_CLOSED, conflict: stopped, stale }))
   await loadFlow($)
+}
+
+// The finish git flow still holds, dropped by removing its state file: the next finish runs.
+async function clearStaleFinish($: EngineInterface, branch: string): Promise<void> {
+  const work = async () => {
+    const path = await git($, FLOW_STATE_ARGS)
+    if (path.exitCode !== 0) return [`Finding git flow's state failed: ${firstLine(path.stderr)}`]
+    try {
+      await $.fs.remove(path.stdout.trim())
+      return []
+    } catch (e) {
+      return [`Clearing git flow's state failed: ${firstLine(String(e))}`]
+    }
+  }
+  const failures = await withRunning($, 'Clearing…', `Cleared git flow’s finish of ${branch}`, work)
+  if (failures?.length === 0) await setFlow($, f => ({ ...f, stale: null }))
 }
 
 const setFlow = ($: EngineInterface, fn: (f: FlowView) => FlowView) => setView($, (v): View => ({ ...v, flow: fn(v.flow) }))
@@ -2571,6 +2590,7 @@ function flowFormRows($: EngineInterface, ctx: Ctx): RenderChildren[] {
   // footer shows only the others', under a key of its own (a key drawn twice voids the pane).
   if (view.running) return view.menu || view.selected || view.notice ? [] : [renderRunning(ctx, 'flow-spinner')]
   if (view.flow.conflict) return conflictRows($, ctx, view.flow.conflict)
+  if (view.flow.stale) return staleRows($, ctx, view.flow.stale)
   // Off a docked terminal pane the dialog's content closes the footer instead.
   const dialog = ctx.isPinned ? null : flowDialog($, ctx)
   return dialog ? dialogRows(ctx, dialog) : []
@@ -2589,6 +2609,24 @@ function conflictRows($: EngineInterface, ctx: Ctx, conflict: FlowConflict) {
         confirmButton($, ctx, 'flow-abort', 'flow-abort', 'Abort', () => runFlow($, [resumeStep(conflict, '--abort')], 'Aborted', 'Aborting…')),
         <Button key="conflict-claude" plain onPress={() => askClaudeToResolve($, conflictOrigin(conflict))}>
           ✨ Ask Claude
+        </Button>,
+      ],
+      1,
+    ),
+  ]
+}
+
+// A finish git flow still holds (see staleFinishOf): clearing it (a second press) lets the next run.
+function staleRows($: EngineInterface, ctx: Ctx, branch: string) {
+  const { Text, Button } = ctx.els
+  return [
+    line(ctx, <Text color="warning">{`git flow still holds a finish of ${branch}, with no merge in git: clear it, then finish again`}</Text>),
+    line(
+      ctx,
+      [
+        confirmButton($, ctx, 'flow-clear-stale', 'flow-clear-stale', 'Clear', () => clearStaleFinish($, branch)),
+        <Button key="flow-stale-dismiss" plain onPress={() => setFlow($, f => ({ ...f, stale: null }))}>
+          Dismiss
         </Button>,
       ],
       1,

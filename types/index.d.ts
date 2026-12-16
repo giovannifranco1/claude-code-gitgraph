@@ -222,6 +222,8 @@ export type FlowView = {
   opts: FlowOptions
   tagMessage: string | null
   conflict: FlowConflict | null
+  // The branch whose finish git flow still holds with no merge in git, refusing every finish.
+  stale: string | null
   // The init form: under the footer bar where git flow is not set up, in settings to reconfigure.
   init: FlowInitForm | null
   // The update the dialog is asking about.
