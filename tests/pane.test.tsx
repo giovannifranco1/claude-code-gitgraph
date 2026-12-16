@@ -41,6 +41,11 @@ type Fake = {
   flowConfig?: string
   branch?: string
   conflictOn?: string
+  // A finish git-flow-next still holds (its state file left behind): every finish is refused naming
+  // that branch until the file goes; `mergeHead`, git itself has a merge in progress too.
+  staleFinish?: string
+  mergeHead?: boolean
+  removed?: string[]
   // `for-each-ref --no-merged`: the local branches not in the finish's parent
   unmerged?: string
   // `rev-list --left-right --count` from a base's remote copy to it (`<behind>\t<ahead>`), by base.
@@ -124,6 +129,8 @@ function logOf(fake: Fake): string {
   return out + row(parent, '', '', 'Ana', '1600000000', 'Initial')
 }
 
+const STALE_STATE = '/repo/.git/gitflow/state/merge.json'
+
 function answer(fake: Fake, raw: readonly string[], cwd = '.') {
   // `git -c key=value …`: each config is kept apart, the call recorded without them.
   const pairs: string[] = []
@@ -169,6 +176,7 @@ function answer(fake: Fake, raw: readonly string[], cwd = '.') {
       const cli = fake.flow ?? 'next'
       if (cli === 'none') return { ...fail("git: 'flow' is not a git command."), exitCode: 1 }
       if (rest[0] === 'version') return ok(cli === 'next' ? 'git-flow-next version 1.1.0\n' : '1.12.3 (AVH Edition)\n')
+      if (rest[1] === 'finish' && fake.staleFinish && !fake.removed?.includes(STALE_STATE)) return { ...fail(`Error: a merge is already in progress for branch '${fake.staleFinish}'. Use --continue or --abort`), exitCode: 3 }
       if (rest.includes('--continue') || rest.includes('--abort')) fake.isConflicted = false
       else if (rest[1] === fake.conflictOn) {
         fake.isConflicted = true
@@ -224,7 +232,8 @@ function answer(fake: Fake, raw: readonly string[], cwd = '.') {
       if (rest.length === 0) return ok((fake.remotes ?? ['origin']).map(r => `${r}\n`).join(''))
       return rest[0] === '-v' ? ok((fake.remotes ?? ['origin']).map(r => `${r}\thttps://git.example/${r}.git (fetch)\n${r}\thttps://git.example/${r}.git (push)\n`).join('')) : ok()
     case 'rev-parse':
-      if (rest.includes('--git-path')) return ok('/repo/.git/info/exclude\n')
+      if (rest.includes('--git-path')) return ok(rest.at(-1)?.startsWith('gitflow/') ? `${STALE_STATE}\n` : '/repo/.git/info/exclude\n')
+      if (rest.includes('MERGE_HEAD')) return fake.mergeHead ? ok(`${M}\n`) : { ...ok(), exitCode: 1 }
       return rest[2] === `${'dead'}^{commit}` ? fail('') : ok(`${M}\n`)
     case 'check-ref-format':
       return /^[a-z][a-z0-9./-]*$/.test(rest[1] ?? '') ? ok(`${rest[1]}\n`) : fail('fatal: not a valid branch name')
@@ -258,6 +267,10 @@ async function setup($: Engine, on: On, fake: Fake, copied: string[] = [], toast
   on('store.get', (_, e) => ({ value: store.get(e.key) }))
   on('store.set', (_, e) => {
     store.set(e.key, e.value)
+    return { value: undefined }
+  })
+  on('fs.remove', (_, e) => {
+    ;(fake.removed ??= []).push(e.path)
     return { value: undefined }
   })
   on('env.get', () => ({ value: '/home/dev' }))
@@ -1949,6 +1962,43 @@ test('GF-06 a finish stopped by a conflict offers continue and abort', async ($,
   await ui.press({ key: 'flow-continue' })
   expect(callOf(fake, ['flow', 'feature', 'finish', '--continue', 'login'])).toBeGreaterThan(-1)
   expect(await ui.find({ type: 'Text', text: /Conflict/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('GF-06 a finish refused for a finish git flow left behind, with no merge in git, offers to clear it; cleared, the finish runs', async ($, on) => {
+  const toasts: string[] = []
+  const fake = newFake({ branch: 'feature/login', staleFinish: 'fix/termo-entidades' })
+  await setup($, on, fake, [], toasts)
+  const ui = await $.ui.mount(pane('terminal'))
+  await ui.press({ key: 'flow-open' })
+  await ui.press({ key: 'flow-finish' })
+  await ui.press({ key: 'flow-finish-run' })
+  expect(await ui.find({ type: 'Text', text: /git flow still holds a finish of fix\/termo-entidades/ })).toBeDefined()
+  expect(await ui.find({ key: 'flow-continue' })).toBeUndefined()
+  // a second press clears it: the state file goes, nothing else
+  await ui.press({ key: 'flow-clear-stale' })
+  expect(fake.removed ?? []).toEqual([])
+  await ui.press({ key: 'flow-clear-stale' })
+  expect(fake.removed).toEqual([STALE_STATE])
+  expect(toasts.at(-1)).toBe('Cleared git flow’s finish of fix/termo-entidades')
+  expect(await ui.find({ type: 'Text', text: /git flow still holds/ })).toBeUndefined()
+  await ui.press({ key: 'flow-open' })
+  await ui.press({ key: 'flow-finish' })
+  await ui.press({ key: 'flow-finish-run' })
+  expect(toasts.at(-1)).not.toMatch(/failed/)
+  await ui.unmount()
+})
+
+test('GF-06 with a merge in progress in git, the refused finish offers no clearing', async ($, on) => {
+  const fake = newFake({ branch: 'feature/login', staleFinish: 'feature/login', mergeHead: true })
+  await setup($, on, fake)
+  const ui = await $.ui.mount(pane('terminal'))
+  await ui.press({ key: 'flow-open' })
+  await ui.press({ key: 'flow-finish' })
+  await ui.press({ key: 'flow-finish-run' })
+  expect(await ui.find({ key: 'flow-clear-stale' })).toBeUndefined()
+  await ui.press({ key: 'flow-open' })
+  expect(await ui.find({ type: 'Text', text: /git flow still holds/ })).toBeUndefined()
   await ui.unmount()
 })
 
