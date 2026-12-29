@@ -804,8 +804,8 @@ async function openWorktrees($: EngineInterface, select: string | null = null, f
   // The one the pane shows has its changes from the last load already.
   const graph = await readGraph($)
   const list = (graph.worktrees ?? []).filter(w => !w.isMain && !w.isPrunable && w.path !== graph.worktree)
-  // The contract's status of each worktree runs with the counts: the one command run unasked.
-  const statusAsked = refreshStatus($, graph, (graph.worktrees ?? []).filter(w => !w.isMain).map(w => w.path))
+  // The contract's status of each worktree runs with the counts, once its commands are allowed.
+  const statusAsked = refreshStatus($, graph, (graph.worktrees ?? []).filter(w => !w.isMain).map(w => w.path), true)
   const outs = await Promise.all(list.map(w => gitIn($, w.path, ['status', '--porcelain'])))
   const counts = Object.fromEntries(list.map((w, i) => [w.path, outs[i]?.exitCode === 0 ? countChanges(outs[i].stdout) : -1]))
   await update($, worktreeChangesState, () => (graph.worktree ? { ...counts, [graph.worktree]: graph.changes?.length ?? 0 } : counts))
@@ -922,9 +922,29 @@ async function envCommand($: EngineInterface, path: string, name: EnvCommand, is
   return found && argv ? { ...found, argv } : null
 }
 
+// The contract's commands come from the repository: none runs before the person allowed these very
+// commands for this main worktree. `ask`, on a press only, asks when they have not.
+const ALLOWED_KEY = 'allowedContracts'
+const NOT_ALLOWED = 'the gitgraph.json commands are not allowed'
+
+async function isAllowed($: EngineInterface, main: string, ask: boolean): Promise<boolean> {
+  const { contract } = await readGraph($)
+  if (!contract) return false
+  const commands = JSON.stringify(contract.commands)
+  const allowed = ((await $.store.get(ALLOWED_KEY)) ?? {}) as Record<string, string>
+  if (allowed[main] === commands) return true
+  if (!ask) return false
+  const question = `Allow gitgraph.json of ${main} to run these commands on your machine?\n${Object.values(contract.commands).join('\n')}`
+  if ((await $.ui.ask(question, ["Don't allow", 'Allow']).catch(() => '')) !== 'Allow') return false
+  await $.store.set(ALLOWED_KEY, { ...allowed, [main]: commands })
+  return true
+}
+
 // Runs a contract command in the main worktree; a command that cannot start is a failed run.
-const runInMain = ($: EngineInterface, main: string, argv: string[], timeoutMs = ENV_TIMEOUT_MS): Promise<{ exitCode: number; stdout: string; stderr: string }> =>
-  $.process.run(argv, { cwd: main, timeoutMs }).catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: String(err) }))
+async function runInMain($: EngineInterface, main: string, argv: string[], timeoutMs = ENV_TIMEOUT_MS): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  if (!(await isAllowed($, main, true))) return { exitCode: -1, stdout: '', stderr: NOT_ALLOWED }
+  return $.process.run(argv, { cwd: main, timeoutMs }).catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: String(err) }))
+}
 
 const envFailure = (name: string, out: { stdout: string; stderr: string }) => `${name} failed: ${firstLine(stripAnsi(out.stderr || out.stdout))}`
 
@@ -941,14 +961,14 @@ let statusAskedAt = 0
 const STATUS_MAX_AGE_MS = 30 * 1000
 
 // Asks the contract's `status` of each worktree with an environment, all at once.
-async function refreshStatus($: EngineInterface, graph: Graph, paths: string[]): Promise<void> {
+async function refreshStatus($: EngineInterface, graph: Graph, paths: string[], ask = false): Promise<void> {
   const main = mainPath(graph.worktrees)
   const asked = paths.flatMap(path => {
     const env = envFor(graph.contract, main, path)
     const argv = env && envArgv(env, 'status')
     return argv ? [{ path, argv }] : []
   })
-  if (asked.length === 0) return
+  if (asked.length === 0 || !(await isAllowed($, main, ask))) return
   statusAskedAt = Date.now()
   const outs = await Promise.all(asked.map(a => runInMain($, main, a.argv, STATUS_TIMEOUT_MS)))
   const found = Object.fromEntries(asked.map((a, i) => [a.path, parseEnvStatus(outs[i] ?? { exitCode: -1, stdout: '' })]))
@@ -971,6 +991,7 @@ async function inWorktree($: EngineInterface, path: string, work: () => Promise<
 async function runUpDown($: EngineInterface, path: string, command: 'up' | 'down'): Promise<void> {
   const found = await envCommand($, path, command)
   if (!found) return
+  if (!(await isAllowed($, found.main, true))) return void $.ui.toast(NOT_ALLOWED)
   const { argv } = found
   await inWorktree($, path, async () => {
     const failures = await runEnvCommand($, found.main, argv, command, `Running ${command} ${found.env.slug}…`, `${found.env.slug} is ${command}`)
@@ -982,6 +1003,7 @@ async function runUpDown($: EngineInterface, path: string, command: 'up' | 'down
 async function runCheck($: EngineInterface, path: string): Promise<void> {
   const found = await envCommand($, path, 'check')
   if (!found) return
+  if (!(await isAllowed($, found.main, true))) return void $.ui.toast(NOT_ALLOWED)
   const { argv } = found
   await inWorktree($, path, async () => {
     await update($, worktreeEnvState, e => ({ ...e, check: null }))
@@ -1015,6 +1037,7 @@ async function followLogs($: EngineInterface, path: string): Promise<void> {
   const found = await envCommand($, path, 'logs')
   if (!found) return
   const { argv } = found
+  if (!(await isAllowed($, found.main, true))) return void $.ui.toast(NOT_ALLOWED)
   await stopLogs($)
   await update($, worktreeEnvState, e => ({ ...e, logs: { path, lines: [], exit: null } }))
   const stream = $.process.spawn({ argv, cwd: found.main })

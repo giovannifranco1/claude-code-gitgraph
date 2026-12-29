@@ -1,6 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine, TestBody } from 'claude-code/testing'
 
+import { parseContract } from '../hooks/contract'
 import { shade } from '../hooks/pilldraw'
 
 type On = Parameters<TestBody>[1]
@@ -89,6 +90,9 @@ type Fake = {
   // What the contract's script answers, by its command (`./worktree.sh <command> …`); ok and
   // silent when not set.
   script?: Record<string, { exitCode?: number; stdout?: string; stderr?: string }>
+  // The answer to the next question asked (dismissed when not set); each question asked.
+  consent?: string
+  asked?: string[]
 }
 
 const FLOW_CONFIG = [
@@ -275,6 +279,11 @@ async function setup($: Engine, on: On, fake: Fake, copied: string[] = [], toast
   })
   on('env.get', () => ({ value: '/home/dev' }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('tool.call', { tool: 'AskUserQuestion' }, (_, e) => {
+    const question = (e as unknown as { questions: { question: string }[] }).questions[0]?.question ?? ''
+    ;(fake.asked ??= []).push(question)
+    return fake.consent === undefined ? { deny: 'dismissed' } : ({ result: { questions: [], answers: { [question]: fake.consent } } } as never)
+  })
   on('tool.call', () => ({ result: {} }))
   on('command.run', () => ({ text: '' }))
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
@@ -2609,15 +2618,65 @@ const CONTRACT = JSON.stringify({
   },
 })
 
+// The store of a person who already allowed these commands for /repo.
+const allowing = (text: string) => new Map<string, unknown>([['allowedContracts', { '/repo': JSON.stringify(parseContract(text).contract?.commands) }]])
+const LOGS_ONLY = JSON.stringify({ worktrees: { version: 1, logs: './worktree.sh logs {slug}' } })
+
 // Where a command other than git ran, in order; -1 when it did not.
 const runOf = (fake: Fake, argv: string[]) => fake.calls.findIndex(c => c.join(' ') === argv.join(' '))
 
 // The main worktree's gitgraph.json; none elsewhere.
 const withContract = (on: On, text: string) => on('fs.read', (_, e) => (e.path === '/repo/gitgraph.json' ? { value: text } : { deny: 'ENOENT' }))
 
+test('SEC the contract of a repository runs nothing until the person allows it', async ($, on) => {
+  withContract(on, CONTRACT)
+  const fake = newFake({ worktrees: FEAT_TREE })
+  await setup($, on, fake)
+  const ran = () => fake.calls.filter(c => c[0] === './worktree.sh').length
+  const ui = await $.ui.mount(pane('terminal'))
+  // neither the load asks nor runs
+  expect(ran()).toBe(0)
+  expect(fake.asked ?? []).toEqual([])
+  // the worktrees screen asks; dismissed, then refused: still nothing
+  await ui.press({ key: 'worktrees' })
+  expect(fake.asked?.[0]).toContain('./worktree.sh status {slug}')
+  await ui.press({ key: `worktree:${FEAT_PATH}` })
+  fake.consent = "Don't allow"
+  await ui.press({ key: 'worktree-up' })
+  await ui.press({ key: 'worktree-check' })
+  expect(ran()).toBe(0)
+  // allowed: it runs, and is not asked again
+  fake.consent = 'Allow'
+  await ui.press({ key: 'worktree-up' })
+  expect(runOf(fake, ['./worktree.sh', 'up', 'feat'])).toBeGreaterThan(-1)
+  const asked = fake.asked?.length
+  await ui.press({ key: 'worktree-check' })
+  expect(runOf(fake, ['./worktree.sh', 'check', 'feat'])).toBeGreaterThan(-1)
+  expect(fake.asked?.length).toBe(asked)
+  await ui.unmount()
+})
+
+test('SEC commands changed since they were allowed are asked again; logs ask too', async ($, on) => {
+  withContract(on, LOGS_ONLY)
+  const spawned: string[][] = []
+  on('process.spawn', async function* (_, e) {
+    spawned.push([...e.argv])
+    return { value: { code: 0, signal: null } }
+  })
+  const fake = newFake({ store: allowing(CONTRACT), worktrees: FEAT_TREE })
+  await setup($, on, fake)
+  const ui = await $.ui.mount(pane('terminal'))
+  await ui.press({ key: 'worktrees' })
+  await ui.press({ key: `worktree:${FEAT_PATH}` })
+  await ui.press({ key: 'worktree-logs' })
+  expect(spawned).toEqual([])
+  expect(fake.asked?.at(-1)).toContain('./worktree.sh logs {slug}')
+  await ui.unmount()
+})
+
 test('WE-01 a wrong contract is said on the worktrees screen; the worktrees go on without it', async ($, on) => {
   withContract(on, '{"worktrees":{"version":2}}')
-  const fake = newFake({ worktrees: FEAT_TREE })
+  const fake = newFake({ store: allowing(CONTRACT), worktrees: FEAT_TREE })
   await setup($, on, fake)
   const ui = await $.ui.mount(pane('terminal'))
   await ui.press({ key: 'worktrees' })
@@ -2630,7 +2689,7 @@ test('WE-01 a wrong contract is said on the worktrees screen; the worktrees go o
 
 test('WE-02 with a contract a worktree shows its status and opens its link, brings it up, and checks it', async ($, on) => {
   withContract(on, CONTRACT)
-  const fake = newFake({ worktrees: FEAT_TREE, script: { status: { stdout: 'up\n' }, check: { exitCode: 1, stdout: '✓ db isolated\n✗ redis: same prefix\n' } } })
+  const fake = newFake({ store: allowing(CONTRACT), worktrees: FEAT_TREE, script: { status: { stdout: 'up\n' }, check: { exitCode: 1, stdout: '✓ db isolated\n✗ redis: same prefix\n' } } })
   await setup($, on, fake)
   const ui = await $.ui.mount(pane('terminal'))
   const statuses = () => fake.calls.filter(c => c[0] === './worktree.sh' && c[1] === 'status').length
@@ -2666,7 +2725,7 @@ test('WE-02 with a contract a worktree shows its status and opens its link, brin
 
 test('WE-03 a branch whose worktree environment is up has a green dot after its worktree mark', async ($, on) => {
   withContract(on, CONTRACT)
-  const fake = newFake({ worktrees: FEAT_TREE, script: { status: { stdout: 'up\n' } } })
+  const fake = newFake({ store: allowing(CONTRACT), worktrees: FEAT_TREE, script: { status: { stdout: 'up\n' } } })
   await setup($, on, fake)
   const ui = await $.ui.mount(pane('terminal'))
   // the load asks the status (not waited for), so the graph shows it after any later render
@@ -2680,7 +2739,7 @@ test('WE-03 a branch whose worktree environment is up has a green dot after its 
 
 test('WE-03 a branch whose worktree environment is down has no dot', async ($, on) => {
   withContract(on, CONTRACT)
-  const fake = newFake({ worktrees: FEAT_TREE, script: { status: { stdout: 'down\n' } } })
+  const fake = newFake({ store: allowing(CONTRACT), worktrees: FEAT_TREE, script: { status: { stdout: 'down\n' } } })
   await setup($, on, fake)
   const ui = await $.ui.mount(pane('terminal'))
   await ui.press({ key: 'worktrees' })
@@ -2694,7 +2753,7 @@ test('WE-02 while a worktree runs its check, its spinner shows under it alone; a
   withContract(on, CONTRACT)
   let release = () => {}
   const SPIKE_PATH = '/repo/.claude/worktrees/spike'
-  const fake = newFake({ worktrees: `${FEAT_TREE}worktree ${SPIKE_PATH}\nHEAD ${B}\nbranch refs/heads/spike\n\n`, hold: new Promise<void>(r => (release = r)) })
+  const fake = newFake({ store: allowing(CONTRACT), worktrees: `${FEAT_TREE}worktree ${SPIKE_PATH}\nHEAD ${B}\nbranch refs/heads/spike\n\n`, hold: new Promise<void>(r => (release = r)) })
   await setup($, on, fake)
   const ui = await $.ui.mount(pane('terminal'))
   await ui.press({ key: 'worktrees' })
@@ -2714,7 +2773,7 @@ test('WE-02 while a worktree runs its check, its spinner shows under it alone; a
 test('WE-02 a failed up shows the script output', async ($, on) => {
   withContract(on, CONTRACT)
   const toasts: string[] = []
-  const fake = newFake({ worktrees: FEAT_TREE, script: { up: { exitCode: 1, stderr: '\u001b[31mvite did not answer\u001b[0m\n' } } })
+  const fake = newFake({ store: allowing(CONTRACT), worktrees: FEAT_TREE, script: { up: { exitCode: 1, stderr: '\u001b[31mvite did not answer\u001b[0m\n' } } })
   await setup($, on, fake, [], toasts)
   const ui = await $.ui.mount(pane('terminal'))
   await ui.press({ key: 'worktrees' })
@@ -2726,7 +2785,7 @@ test('WE-02 a failed up shows the script output', async ($, on) => {
 
 test('WE-02 with the contract new and remove, the script creates and removes worktrees', async ($, on) => {
   withContract(on, CONTRACT)
-  const fake = newFake({ worktrees: FEAT_TREE, cleanTrees: true })
+  const fake = newFake({ store: allowing(CONTRACT), worktrees: FEAT_TREE, cleanTrees: true })
   await setup($, on, fake)
   const ui = await $.ui.mount(pane('terminal'))
   await ui.press({ key: 'worktrees' })
@@ -2746,7 +2805,7 @@ test('WE-02 with the contract new and remove, the script creates and removes wor
 })
 
 test('WE-02 logs follow the script output under the worktree until it ends; Stop takes them away', async ($, on) => {
-  withContract(on, JSON.stringify({ worktrees: { version: 1, logs: './worktree.sh logs {slug}' } }))
+  withContract(on, LOGS_ONLY)
   const spawned: string[][] = []
   on('process.spawn', async function* (_, e) {
     spawned.push([...e.argv])
@@ -2754,7 +2813,7 @@ test('WE-02 logs follow the script output under the worktree until it ends; Stop
     yield { stream: 'stdout' as const, text: 'ing on 5173\n' }
     return { value: { code: 0, signal: null } }
   })
-  const fake = newFake({ worktrees: FEAT_TREE })
+  const fake = newFake({ store: allowing(LOGS_ONLY), worktrees: FEAT_TREE })
   await setup($, on, fake)
   const ui = await $.ui.mount(pane('terminal'))
   await ui.press({ key: 'worktrees' })
